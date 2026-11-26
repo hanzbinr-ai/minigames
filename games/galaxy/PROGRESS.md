@@ -16,7 +16,7 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - The asteroid card has a "Send miners" panel: up to 3 bases with warships (home first, then nearest), each with `⛏ Send from <base> (N ships, hold X)` plus `½ (n)`. One tap sends sim action `launchMine` {base, target, share}: it validates the field, picks the cheapest hulls first within the command cap (`S.minerPicks`), launches a Passive fleet and orders it to mine. Toast "Fleet launched → mining"; errors come back from act().
 - Fleets already in space still get "⛏ Mine (fleet)" buttons. With no ships anywhere the card shows "🛠 Build ships first" (opens Home). The send buttons have a tip explaining the hold and the trip home.
 - Tests: test-sim section 9; `/workspace/tmp/galaxy/mine-send.js` (real tap on the asteroid, long-press tip doesn't launch, send, fleet mining inside the field with cargo); shots `galaxy-mine-send-*.png`.
-- Ship art for colony and construction ships is still vector, waiting on Broz's `art-src/ship-colony.png` and `art-src/ship-constructor.png`.
+- Colony and construction ship art (Broz, 192 px) baked to `art/ship-colony.webp` and `art/ship-constructor.webp`.
 
 ## Tooltips + resource icons (2026-11-26, unpushed)
 - One tooltip component in ui.js: a `TIPS` table keyed by `data-tip="key[:arg]"`. Desktop shows it on hover (350 ms). On touch, tapping an info target (dotted underline, not a button) shows it, and long-pressing a button (400 ms) shows it and swallows that one click, so normal taps still act at once. It hides on the next tap or after 2.5 s.
