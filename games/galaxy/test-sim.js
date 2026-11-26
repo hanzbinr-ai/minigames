@@ -152,5 +152,20 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   console.log('  AI after 20 min: HQ ' + hqs.join(', ') + '\n  ' + lv.join('\n  '));
   ok(Math.min(...hqs) >= 4, 'AI empires reach HQ 4+ within 20 game minutes');
 }
+// 9. one-tap "send miners": launch cheap hulls from a base and mine an asteroid, then come home with cargo
+{
+  const st = S.newGame(31), e = st.emp.player, home = S.byId(st, e.home);
+  const ast = st.asteroids.slice().sort((a, b) => S.dist(a, home) - S.dist(b, home))[0];
+  const pk = S.minerPicks(st, 'player', home), half = S.minerPicks(st, 'player', home, 'half');
+  ok(pk.n > 0 && pk.cmd <= S.cmdCap(st, 'player') && half.n === Math.ceil(pk.n / 2), `miner picks: ${pk.n} ships (half ${half.n}), cmd ${pk.cmd}, hold ${pk.hold}`);
+  const cheapest = Object.keys(half.picks).every(d => S.stat(st, 'player', d).cmd <= Math.min(...home.garrison.filter(u => !half.picks[u.d] && !S.stat(st, 'player', u.d).civ).map(u => S.stat(st, 'player', u.d).cmd).concat([99])));
+  ok(cheapest, 'half crew takes the cheapest hulls first');
+  ok(!S.act(st, 'player', { type: 'launchMine', base: home.id, target: 'p1' }).ok, 'launchMine rejects a non-asteroid target (nothing launched)');
+  const g0 = home.garrison.length, r = S.act(st, 'player', { type: 'launchMine', base: home.id, target: ast.id, share: 'half' }), f = r.ok && S.byId(st, r.id);
+  ok(r.ok && f && f.order.t === 'mine' && f.order.target === ast.id && f.ships.length === half.n && home.garrison.length === g0 - half.n, 'launchMine launches the crew and orders it to mine');
+  const m0 = e.res[ast.res]; let mined = false;
+  for (let i = 0; i < 6000 && st.fleets.includes(f); i++) { S.step(st); if (Object.values(f.cargo).some(v => v > 0)) mined = true; }
+  ok(mined && !st.fleets.includes(f) && home.garrison.length === g0, `miners filled the hold, came home and rejoined (+${Math.floor(e.res[ast.res] - m0)} ${ast.res} incl. production)`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 process.exit(fails ? 1 : 0);

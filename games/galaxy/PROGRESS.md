@@ -1,7 +1,7 @@
 # Blackhole Throne: progress
 
 ## Status (2026-11-26, v0.1.0)
-Playable browser prototype, single player against 3 AI empires, pirates and 2 monsters. It is listed in the portal (`games.json` id `galaxy`) and cached by `sw.js` (cache `mg-v47-galaxy-018`).
+Playable browser prototype, single player against 3 AI empires, pirates and 2 monsters. It is listed in the portal (`games.json` id `galaxy`) and cached by `sw.js` (cache `mg-v48-galaxy-019`).
 
 ## Planet city view (2026-11-26, unpushed)
 - `surface.js` (`NTSurf`): RoK-style planet surface at the top of the Home sheet, plus a Colony sheet ("Open planet" on an owned colony's card). One small canvas, redrawn only when its signature changes (levels, queue, selection, countdown second, art arriving, size); it rides `U.refresh` so it pauses with the rAF loop when the tab is hidden.
@@ -11,6 +11,12 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - Bake: `python3 games/galaxy/tools/bake-surface.py` (surfaces 810 px wide, buildings 320 px, layout copied) writes `art/surface/*.webp`. Commit only `art/surface/`.
 - HUD: compact chips (1.5k, +4) on one row with nowrap. Checked at 412 px and wider.
 - Test: `/workspace/tmp/galaxy/surface-shots.js` (412×915@2.75, 915×412, 1280×800): HUD one row, tap building, upgrade, scaffold, stages, colony; screenshots in `/workspace/minigames/shots/galaxy-surface-*.png`.
+
+## One-tap miners (2026-11-26, unpushed)
+- The asteroid card has a "Send miners" panel: up to 3 bases with warships (home first, then nearest), each with `⛏ Send from <base> (N ships, hold X)` plus `½ (n)`. One tap sends sim action `launchMine` {base, target, share}: it validates the field, picks the cheapest hulls first within the command cap (`S.minerPicks`), launches a Passive fleet and orders it to mine. Toast "Fleet launched → mining"; errors come back from act().
+- Fleets already in space still get "⛏ Mine (fleet)" buttons. With no ships anywhere the card shows "🛠 Build ships first" (opens Home). The send buttons have a tip explaining the hold and the trip home.
+- Tests: test-sim section 9; `/workspace/tmp/galaxy/mine-send.js` (real tap on the asteroid, long-press tip doesn't launch, send, fleet mining inside the field with cargo); shots `galaxy-mine-send-*.png`.
+- Ship art for colony and construction ships is still vector, waiting on Broz's `art-src/ship-colony.png` and `art-src/ship-constructor.png`.
 
 ## Tooltips + resource icons (2026-11-26, unpushed)
 - One tooltip component in ui.js: a `TIPS` table keyed by `data-tip="key[:arg]"`. Desktop shows it on hover (350 ms). On touch, tapping an info target (dotted underline, not a button) shows it, and long-pressing a button (400 ms) shows it and swallows that one click, so normal taps still act at once. It hides on the next tap or after 2.5 s.

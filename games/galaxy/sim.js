@@ -141,6 +141,13 @@ function canWarp(st, f) {
   const p = pos(st, f);
   return !st.starbases.some(s => s.owner !== f.owner && s.jammer && Math.hypot(s.x - p.x, s.y - p.y) <= C.jamRange);
 }
+// default mining crew at a base: cheapest hulls first (corvettes, frigates...), within the fleet command cap; share 'half' = half the ships
+function minerPicks(st, owner, base, share) {
+  const cap = cmdCap(st, owner), list = base.garrison.map(u => ({ d: u.d, s: stat(st, owner, u.d) })).filter(x => !x.s.civ).sort((a, b) => a.s.cmd - b.s.cmd);
+  const max = share === 'half' ? Math.ceil(list.length / 2) : list.length, picks = {}; let n = 0, cmd = 0;
+  for (const x of list) { if (n >= max) break; if (cmd + x.s.cmd > cap) continue; cmd += x.s.cmd; n++; picks[x.d] = (picks[x.d] || 0) + 1; }
+  return { picks, n, cmd, hold: cmd * 60 };
+}
 function nearestBase(st, owner, x, y) {
   let best = null, bd = 1e9;
   for (const b of bases(st, owner)) { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } }
@@ -200,6 +207,13 @@ function act(st, owner, a) {
       if (!ships.length) return err('No warships available');
       const f = newFleet(st, owner, base.x, base.y, ships, { name: a.name || 'Fleet ' + (st.fleets.filter(x => x.owner === owner).length + 1), stance: a.stance || 'aggressive' });
       return ok({ id: f.id });
+    }
+    case 'launchMine': { // one tap from the asteroid card: launch a cheap-hull mining fleet from a.base and send it to a.target
+      const A = byId(st, a.target); if (!A || A.id[0] !== 'a') return err('Not an asteroid field'); if (!(A.amount > 0)) return err('Asteroid field is empty');
+      const base = byId(st, a.base); if (!base || base.owner !== owner) return err('Not your base');
+      const pk = minerPicks(st, owner, base, a.share); if (!pk.n) return err('No warships at this base');
+      const r = act(st, owner, { type: 'launch', base: base.id, picks: pk.picks, name: a.name, stance: 'passive' }); if (!r.ok) return r;
+      const f = byId(st, r.id); setOrder(st, f, { t: 'mine', target: A.id }, A.x, A.y); return ok({ id: f.id });
     }
     case 'move': if (!F) return err('No fleet'); setOrder(st, F, { t: 'move' }, clampX(a.x), clampX(a.y)); return ok();
     case 'stop': if (!F) return err('No fleet'); setOrder(st, F, { t: 'idle' }); return ok();
@@ -469,7 +483,7 @@ function npcTick(st) {
   if (t % sec(40) === 0 && st.fleets.filter(f => f.owner === 'pirates').length < 4) spawnPirates(st);
 }
 
-const API = { act, pos, byId, bases, colonies, colonyCap, cmdCap, cmdOf, power, nearestBase, stat, buildCost, afford, rand, civil, dist, pendingCivil, production, bldCheck, bldOut };
+const API = { act, pos, byId, bases, colonies, colonyCap, cmdCap, cmdOf, power, nearestBase, stat, buildCost, afford, rand, civil, dist, pendingCivil, production, bldCheck, bldOut, minerPicks };
 function save(st) { return JSON.stringify(st); }
 function load(s) { const st = JSON.parse(s); if (!st || st.v !== 1) throw new Error('bad save'); return st; }
 return Object.assign({ D, BT, DT, TPS, sec, newGame, step, save, load, fleetSpeed, fleetSensor, inSupply, supplyRange, canWarp, warp, fleetBattle, baseBattle, newFleet, mkShip, buildTime, isEmpire, objPos, counts }, API);

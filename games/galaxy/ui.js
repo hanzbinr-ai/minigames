@@ -49,6 +49,20 @@ function select(id, center) {
   card();
 }
 function fleetLine(f) { const o = f.order, T = o.target && S.byId(st(), o.target), on = T && T.owner && owner(T.owner); return { idle: 'Holding position', move: 'Moving', return: 'Returning to base', chase: 'Chasing ' + (on ? on.name : 'target'), attack: 'Attacking ' + (on ? on.name : 'target'), mine: 'Mining asteroids', colonize: 'Flying to colonize', starbase: 'Flying to build a Star Base' }[o.t] || o.t; }
+// asteroid card: fleets already in space get "Mine" buttons; every base with warships gets a one-tap "send miners" (launch + mine)
+function sendMiners(G, o) {
+  const inSpace = G.fleets.filter(f => f.owner === ME && !S.civil(G, f));
+  const myF = ui.fleet && S.byId(G, ui.fleet), sel = myF && !S.civil(G, myF) ? [myF] : inSpace.slice(0, 3);
+  const bs = S.bases(G, ME).map(b => ({ b, pk: S.minerPicks(G, ME, b) })).filter(x => x.pk.n)
+    .sort((a, b) => (b.b.kind === 'home') - (a.b.kind === 'home') || S.dist(a.b, o) - S.dist(b.b, o)).slice(0, 3);
+  let h = sel.length ? `<div class="row">${sel.map(f => `<button class="b" data-a='${JSON.stringify({ type: 'mine', target: o.id, fleet: f.id })}'>⛏ Mine (${esc(f.name)})</button>`).join('')}</div>` : '';
+  if (bs.length) h += `<div class="send"><div class="muted">Send miners</div>${bs.map(({ b, pk }) => {
+    const name = b.id[0] === 's' ? 'Star Base' : b.kind === 'home' ? 'Home' : 'Colony', half = S.minerPicks(G, ME, b, 'half');
+    return `<div class="row"><button class="b" data-tip="sendmine" data-a='${JSON.stringify({ type: 'launchMine', base: b.id, target: o.id })}'>⛏ Send from ${name} (${pk.n} ships, hold ${fmt(pk.hold)})</button>${half.n < pk.n ? `<button class="b alt sm" data-tip="sendmine" data-a='${JSON.stringify({ type: 'launchMine', base: b.id, target: o.id, share: 'half' })}'>½ (${half.n})</button>` : ''}</div>`;
+  }).join('')}</div>`;
+  if (!sel.length && !bs.length) h += '<div class="row"><button class="b alt" data-sheet="home">🛠 Build ships first</button></div>';
+  return h;
+}
 function card() {
   const c = $('card'), G = st(), o = ui.sel && S.byId(G, ui.sel);
   if (!ui.sel) { c.classList.add('hidden'); return; }
@@ -101,7 +115,7 @@ function card() {
     else h += `<div class="row">${withF('⚔ Attack', { type: 'attack', target: o.id })}</div>`;
   } else if (o.id[0] === 'a') {
     h = `<h3>☄ Asteroid field <span class="muted">${ri(o.res)} ${RNAME[o.res]}</span><button class="ib x" data-x>✕</button></h3><div class="muted">${fmt(o.amount)} left · send a fleet to mine; it returns when the hold is full</div>
-      <div class="row">${withF('⛏ Mine', { type: 'mine', target: o.id })}</div>`;
+      ${sendMiners(G, o)}`;
   }
   if (h !== ui.cardHtml) { ui.cardHtml = h; c.innerHTML = h; } c.classList.remove('hidden');
 }
@@ -278,6 +292,7 @@ document.addEventListener('click', ev => {
     if (a.focus) { closeSheet(); select(a.focus, true); return; }
     if (a.view) { openSheet(a.view, { base: a.base }); return; }
     const r = act(a);
+    if (r.ok && a.type === 'launchMine') { ui.fleet = r.id; toast('Fleet launched → mining'); select(r.id); }
     if (r.ok && a.type === 'launch') { closeSheet(); select(r.id, true); toast('Fleet launched: tap the map to send it'); }
     if (r.ok && (a.type === 'colonize' || a.type === 'starbase')) { select(r.id); toast(a.type === 'colonize' ? 'Colony ship on its way' : 'Construction ship on its way'); }
     if (r.ok && a.type === 'move') { ui.mark = { x: a.x, y: a.y }; select(a.fleet); }
@@ -360,6 +375,7 @@ const TIPS = {
   stance: k => ({ aggressive: '<b>Aggressive</b>: when idle or moving, chases any enemy that enters sensor range.', defensive: "<b>Defensive</b>: holds its order and doesn't chase. It still fights when attacked.",
     passive: '<b>Passive</b>: avoids fights. Flees to the nearest base when an enemy targets it.' })[k],
   warp: () => `<b>Warp Retreat</b>: instantly jump back to the nearest base. The fleet loses ${Math.round(D.CFG.warpLoss * 100)}% of its ships, is damaged (−25%) for ${D.CFG.warpDamaged}s, and the drive cools down for ${D.CFG.warpCooldown}s. Blocked near enemy jammers. Needs the Warp research.`,
+  sendmine: () => 'Launches warships from that base (cheapest hulls first, within your command cap) and sends them straight to this field. Hold = 60 per command point; when it is full (or the field runs dry) the fleet flies home, unloads into your resources and rejoins the garrison. The fleet is Passive: it flees home if an enemy targets it.',
   autowarp: () => `<b>Auto-warp</b>: during a battle, warp out automatically when the fleet drops below ${Math.round(D.CFG.warpThreshold * 100)}% strength (if the drive is ready).`,
   stat: k => ({ speed: 'Map units per second. Set by the slowest ship and engines. −20% outside supply, −25% while warp-damaged.',
     cmd: 'Command points used by these ships / your fleet cap. Bigger hulls cost more. HQ levels and Logistics raise the cap.',
