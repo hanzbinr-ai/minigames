@@ -86,6 +86,13 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
 6. The instant `fight()` (tests only) stops after 6 rounds; the side that lost the larger share retreats.
 - Measured balance (`test-sim.js`, 40 runs each): mixed 32-cmd fleet vs 4 battleships → mixed wins 40/40. Torpedo-corvette swarm beats battleships, flak/PD screen beats the swarm, and battleships beat the flak screen.
 
+## City view (RoK-style, home planet)
+- The home sheet is the painted surface plus a compact status line (builders, shipyard queue) and the caps line. There is no buildings list.
+- Tap a building: round action buttons fan out below it (Info, Upgrade, plus Train at the Shipyard, Research at the Lab, Platforms at Orbital Defense, and Speed up while it is upgrading, which is a disabled placeholder that says "coming later"). Tap the building again or empty ground to clear them. A locked plot opens its unlock popup directly.
+- Upgrade popup (centered modal): big building art for its stage, name + level, description, current → next stats (production, command/colony/building cap, build or research speed, platforms), requirements with ✔/✘ (tap a ✘ to jump to that building's popup), cost with icons (red when short), time, and a big Upgrade button. While upgrading it shows progress. Info popup: a level table (previous level to +3).
+- Train popup (Shipyard, and Star Base "Train ships here", paid from the depot): queue with progress and cancel on top, design cards in a horizontal row (ship art, hull + tier, hp/defense/weapons/cmd, 🔒 when locked), and for the picked design a quantity slider with −/+ and Max (capped by resources, 20 and civil-ship limits), the total cost and time, and Train. Civil ships show "limit n/m" with the HQ/Shipyard tooltip. Research opens the research sheet.
+- Art: Broz's `btn-*` round buttons (baked at 128 px) and the `popup-frame` 9-slice (512 px, 48 px borders, used as CSS border-image). Emoji/CSS fallbacks when missing. Everything still goes through `S.act`.
+
 ## Map controls
 - Tap my fleet = select (white ring, card, and a hint bar: "Tap space: move · enemy: attack · fleet: deselect"). Tap it again or ✕ = deselect.
 - With a fleet selected: tap empty space or a free planet = move (pulsing destination marker, dashed path, short "Moving" toast). Tap an enemy fleet = attack at once. Tap an enemy planet or Star Base = its card with a big ⚔ Attack button. Tap my own base = return there. Tap an asteroid = mine. Tap a battle badge = reinforce it (or open its card if the fleet is already in it).

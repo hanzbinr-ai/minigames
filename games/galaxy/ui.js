@@ -3,7 +3,7 @@
 const S = self.NTSim, D = S.D, R = self.NTRender, SPR = self.SPR, $ = id => document.getElementById(id);
 const ME = 'player', ICON = { metal: '⬢', crystal: '◆', gas: '●', energy: '⚡' }, RCOL = { metal: '#cfd8dc', crystal: '#80deea', gas: '#ffb74d', energy: '#fff176' };
 const seen = new WeakSet();
-const ui = { toasts: false, sel: null, fleet: null, mark: null, sheet: null, view: null, des: null, picks: {}, lastLog: 0, touchT: 0, G: null };
+const ui = { pop: null, popHtml: null, popT: 0, popHold: false, radSig: null, toasts: false, sel: null, fleet: null, mark: null, sheet: null, view: null, des: null, picks: {}, lastLog: 0, touchT: 0, G: null };
 const st = () => ui.G.st;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const fmt = n => n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : Math.floor(n) + '';
@@ -168,7 +168,7 @@ function card() {
       <div class="muted">Lv ${S.sbLv(o)} · Hull ${Math.round(o.hp)}/${S.sbCore(G, o).hp} · armor ${Math.round(o.ar)}/${S.sbCore(G, o).armor} · destroyed (not captured) if defeated</div>`;
     if (o.owner === ME) h += sbPanel(G, o);
     if (o.owner === ME) h += `<div class="muted">Supplies: ${D.RES.map(r => ri(r) + fmt(o.store[r])).join(' ')} · garrison: ${counts(ME, o.garrison)}</div>
-      <div class="row"><button class="b alt" data-a='${JSON.stringify({ type: 'deposit', base: o.id, amount: 200 })}'>Send 200 each to depot</button><button class="b alt" data-a='{"view":"sbtrain","base":"${o.id}"}'>Train ships here</button><button class="b alt" data-sheet="fleets">🚀 Launch</button></div>`;
+      <div class="row"><button class="b alt" data-a='${JSON.stringify({ type: 'deposit', base: o.id, amount: 200 })}'>Send 200 each to depot</button><button class="b alt" data-pop="train:${o.id}">🚀 Train ships here</button><button class="b alt" data-sheet="fleets">🚀 Launch</button></div>`;
     else h += `<div class="row">${withF('⚔ Attack', { type: 'attack', target: o.id })}</div>`;
   } else if (o.id[0] === 'a') {
     h = `<h3>☄ Asteroid field <span class="muted">${ri(o.res)} ${RNAME[o.res]}</span><button class="ib x" data-x>✕</button></h3><div class="muted">${fmt(o.amount)} left · send a fleet to mine; it returns when the hold is full</div>
@@ -193,11 +193,12 @@ const prog = (end, len) => `<div class="bar2"><i style="width:${Math.round(100 *
 const SHEETS = {
   home() {
     const G = st(), e = owner(ME), home = S.byId(G, e.home);
-    let h = `<div id="surf-slot" class="surf-slot"></div>${bldCard(e)}<div class="muted">HQ ${e.bld.hq} · colonies ${S.colonies(G, ME)}/${S.colonyCap(G, ME)} · fleet command cap ${S.cmdCap(G, ME)} · Star Bases ${G.starbases.filter(s => s.owner === ME).length}/${D.CFG.starbaseCap}</div><h4>Buildings</h4>`;
-    for (const b in D.BUILD) {
-      h += bldItem(e, b, false);
-    }
-    h += shipyard(home);
+    const q = e.sq.find(x => x.base === home.id), qd = q && e.designs[q.d];
+    const h = `<div id="surf-slot" class="surf-slot"></div>
+      <div class="status"><span class="info" data-pop="${e.bq ? 'up:' + e.bq.b : 'up:hq'}">🔨 ${e.bq ? `${D.BUILD[e.bq.b].name} → Lv ${e.bld[e.bq.b] + 1} · ${secs(e.bq.end - G.tick)}` : 'Builders idle'}</span>
+      <span class="info" data-pop="train:${home.id}">🚀 ${qd ? `${esc(qd.name)} ×${q.n}${q.end ? ' · ' + secs(q.end - G.tick) : ''}` : e.bld.shipyard ? 'Shipyard idle' : 'Train ships'}</span></div>
+      <div class="muted surf-hint">Tap a building for its actions</div>
+      <div class="muted">HQ ${e.bld.hq} · colonies ${S.colonies(G, ME)}/${S.colonyCap(G, ME)} · fleet command cap ${S.cmdCap(G, ME)} · Star Bases ${G.starbases.filter(s => s.owner === ME).length}/${D.CFG.starbaseCap}</div>`;
     return ['🪐 Home planet', h];
   },
   colony() {
@@ -252,48 +253,150 @@ const SHEETS = {
       <h4>How to play</h4><div class="muted" style="line-height:1.5">• Drag to pan, pinch or scroll to zoom, tap to select.<br>• Your home planet never moves and can't be captured, only raided. Upgrade mines for income.<br>• Build a Colony Ship, then tap a free planet → Colonize. Colonies produce their planet's resource and can be captured.<br>• Construction Ship → tap empty space → Star Base: a military depot with turrets, repairs and supply range.<br>• Outside supply range fleets lose 20% speed and attack.<br>• Select a fleet, then tap space to move (redirect any time), tap an enemy to attack, your base to return. Tap the fleet again to deselect. Desktop: right-click to order; phones: long-press.<br>• Battles take time: ships fall one by one. Tap the ⚔ badge to watch, Retreat (the enemy gets a parting volley) or send Reinforcements.<br>• Design ships: lasers beat armor, railguns beat shields, torpedoes skip shields but get shot down by point defense. Mix hull classes for a formation bonus.</div>
       <p class="muted">${D.TITLE} v${ui.G.version} · game time ${clock(G.tick)} · seed ${G.seed}</p>`];
   },
-  sbtrain() { const sb = S.byId(st(), ui.view && ui.view.base); return ['🛰 Star Base shipyard', sb ? `<div class="muted">Paid from the depot's supplies: ${D.RES.map(r => ri(r) + fmt(sb.store[r])).join(' ')}</div>` + shipyard(sb) : 'Star Base lost'];
-  },
 };
 // planet surface (city view): the canvas lives in surface.js; taps select a building, the card reuses the same upgrade action
 const SF = self.NTSurf;
-// one building row (list) or the selected-building card (city view); requirements come from S.bldCheck, same as act()
-function bldItem(e, b, isCard) {
-  const G = st(), B = D.BUILD[b], lv = e.bld[b] || 0, busy = e.bq && e.bq.b === b, c = S.buildCost(e, b), chk = S.bldCheck(e, b);
-  const lvTxt = chk.locked ? '🔒 Locked' : lv ? 'Lv ' + lv : 'Not built';
-  const btn = busy ? secs(e.bq.end - G.tick) : chk.max ? '<span class="muted">Max</span>'
-    : `<button class="b sm" ${e.bq || !chk.ok ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'upgrade', b })}'>${lv ? 'Upgrade' : 'Build'} · ${S.buildTime(e, b)}s</button>`;
-  const out = B.res ? (lv ? ` Now +${S.bldOut(lv)}/s.` : ' Not producing yet.') : '';
-  const why = !busy && chk.why.length && !chk.max ? `<div class="req">${chk.why.map(esc).join(' · ')}</div>` : '';
-  return `<div class="it${isCard ? ' bsel' : ui.bsel === b ? ' on' : ''}${chk.locked ? ' locked' : ''}"><div class="t"><span class="info" data-tip="bld:${b}">${B.name}</span> <span class="muted">${lvTxt}</span><span class="sp"></span>${btn}${isCard ? '<button class="ib x sm" data-bsel="">✕</button>' : ''}</div>
-    <div class="muted">${B.desc}${out}${isCard && e.bq && !busy ? ' Builders busy: ' + D.BUILD[e.bq.b].name + ' ' + secs(e.bq.end - G.tick) : ''}</div>${why}${busy ? prog(e.bq.end, e.bq.len) : chk.locked || chk.max ? '' : `<div class="cost">${costHtml(c, e.res)}</div>`}</div>`;
-}
-function bldCard(e) {
-  const b = ui.bsel, G = st();
-  if (!b) return '<div class="muted surf-hint">Tap a building to upgrade it.</div>';
-  return bldItem(e, b, true);
-}
 function surf() {
   if (ui.sheet !== 'home' && ui.sheet !== 'colony') return;
   const G = st(), e = owner(ME);
   if (ui.sheet === 'home') SF.update({ key: 'home', blds: e.bld, hq: e.bld.hq, unlock: b => D.BUILD[b].unlock || 0, bq: e.bq, tick: G.tick, tps: S.TPS, sel: ui.bsel });
   else { const p = S.byId(G, ui.col); if (p) SF.update({ key: SF.surfKey(p.kind, p.type), blds: null, bq: null, tick: G.tick, tps: S.TPS, sel: null }); }
+  radial();
 }
-SF.view.onTap = b => { ui.bsel = b; ui.touchT = 0; ui.lastHtml = null; renderSheet(); };
-function shipyard(base) {
-  const G = st(), e = owner(ME), wallet = base.id[0] === 's' ? base.store : e.res;
-  let h = '<h4>Shipyard</h4>';
-  e.sq.forEach((q, i) => { if (q.base === base.id) h += `<div class="it"><div class="t">⏳ ${esc(e.designs[q.d].name)} ×${q.n}<span class="sp"></span>${q.end ? secs(q.end - G.tick) : 'queued'}<button class="b sm alt" data-a='${JSON.stringify({ type: 'cancelQueue', i })}'>✕</button></div></div>`; });
-  for (const d of Object.values(e.designs)) {
-    if (d.npc) continue; const h0 = D.HULLS[d.hull], cc = S.civilCheck(G, ME, d.hull, 1), big = base.id[0] === 's' && h0.size > S.sbYardSize(base);
-    const why = (h0.req && !e.research[h0.req] ? [D.RESEARCH[h0.req].name + ' research'] : []).concat(cc.why, big ? ['Needs an Orbital Yard module here'] : []);
-    const lock = why.length > 0, lock5 = lock || (D.CIVIL[d.hull] && !S.civilCheck(G, ME, d.hull, 5).ok);
-    h += `<div class="it${cc.locked ? ' locked' : ''}"><div class="t">${esc(d.name)} <span class="muted${D.CIVIL[d.hull] ? ' info' : ''}" ${D.CIVIL[d.hull] ? `data-tip="civ:${d.hull}"` : ''}>${h0.name}${lock ? ' 🔒' : ''}${D.CIVIL[d.hull] && !cc.locked ? ` · ${cc.have}/${cc.lim}` : ''}</span><span class="sp"></span>
-      <button class="b sm" ${lock ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'build', design: d.id, n: 1, base: base.id })}'>+1</button>${D.CIVIL[d.hull] ? '' : `<button class="b sm alt" ${lock5 ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'build', design: d.id, n: 5, base: base.id })}'>+5</button>`}</div>
-      ${lock ? `<div class="req">${why.map(esc).join(' · ')}</div>` : ''}<div class="cost">${costHtml(d.s.cost, wallet)} · ${d.s.cmd} cmd · ${d.s.time}s</div></div>`;
+// ---------- RoK-style city: round action buttons around the tapped building + centered popups (upgrade/info/train) ----------
+const BICON = { hq: '🏛', metal: '⛏', crystal: '💎', gas: '🛢', energy: '⚡', shipyard: '🚀', lab: '🔬', defense: '🛡' };
+const BTN = { info: ['ℹ', 'Info'], upgrade: ['⬆', 'Upgrade'], train: ['🚀', 'Train'], research: ['🔬', 'Research'], platforms: ['🛡', 'Platforms'], speedup: ['⏩', 'Speed up'] };
+for (const k in BTN) { SPR.define('btn-' + k, ['ui/btn-' + k]); SPR.ready('btn-' + k).then(im => { if (im) ui.radSig = null; }); }
+SPR.define('popup-frame', ['ui/popup-frame']); // Broz's 9-slice frame (borders 48 px); CSS frame until it is baked
+SPR.ready('popup-frame').then(im => { if (im) { document.documentElement.style.setProperty('--pf', `url("${im.src}")`); document.body.classList.add('pf-art'); } });
+const btnIcon = k => { const im = SPR.img('btn-' + k); return im ? `<img src="${im.src}" alt="">` : `<span>${BTN[k][0]}</span>`; };
+const btnArt = k => !!SPR.img('btn-' + k);
+const bstage = lv => lv >= 10 ? 3 : lv >= 5 ? 2 : 1;
+function bldArt(b, lv, locked) { const im = SPR.img(locked ? 'bld-locked' : `bld-${b}-${bstage(Math.max(1, lv))}`); return im ? `<img src="${im.src}" alt="">` : `<span class="emo">${locked ? '🔒' : BICON[b]}</span>`; }
+const pct = lv => Math.round(100 * (1 - Math.pow(.92, Math.max(0, lv - 1))));
+// what a level of building b gives: [[label, value]]
+function bldStats(e, b, lv) {
+  if (!lv) return [['Status', 'Not built']];
+  if (D.BUILD[b].res) return [['Production', `${ri(D.BUILD[b].res)} +${S.bldOut(lv)}/s`]];
+  if (b === 'hq') return [['Fleet command', 16 + 4 * (lv - 1) + (e.research.logistics ? 8 : 0)], ['Colony slots', 1 + Math.floor((lv - 1) / 2) + (e.research.colony1 ? 1 : 0) + (e.research.colony2 ? 1 : 0)], ['Building cap', 'Lv ' + lv]];
+  if (b === 'shipyard') return [['Ship build speed', pct(lv) + '% faster']];
+  if (b === 'lab') return [['Research speed', pct(lv) + '% faster']];
+  if (b === 'defense') return [['Defense platforms', lv]];
+  return [];
+}
+// requirements for the next level, each {txt, ok, go} (go = building to jump to)
+function bldReqs(e, b) {
+  const B = D.BUILD[b], lv = e.bld[b] || 0, hq = e.bld.hq, out = [];
+  if (B.unlock && hq < B.unlock) return [{ txt: 'HQ Lv ' + B.unlock + ' (unlocks it)', ok: false, go: 'hq' }];
+  if (b !== 'hq') out.push({ txt: 'HQ Lv ' + (lv + 1), ok: hq >= lv + 1, go: 'hq' });
+  const req = D.BREQ[b] && D.BREQ[b][lv + 1];
+  if (req) for (const k in req) out.push({ txt: D.BUILD[k].name + ' Lv ' + req[k], ok: (e.bld[k] || 0) >= req[k], go: k });
+  return out;
+}
+function bldButtons(e, b) {
+  const list = ['info', 'upgrade'];
+  if (b === 'shipyard' && e.bld.shipyard) list.push('train'); if (b === 'lab' && e.bld.lab) list.push('research'); if (b === 'defense' && e.bld.defense) list.push('platforms');
+  if (e.bq && e.bq.b === b) list.push('speedup');
+  return list;
+}
+function radial() {
+  const slot = $('surf-slot'); if (!slot) return;
+  let el = slot.querySelector('.radial'); if (!el) { el = document.createElement('div'); el.className = 'radial'; slot.appendChild(el); ui.radSig = null; }
+  const e = owner(ME), b = ui.sheet === 'home' && ui.bsel, hb = b && SF.view.hits.find(x => x.b === b), cv = SF.canvas;
+  const sig = hb ? [b, hb.x0 | 0, hb.y0 | 0, hb.x1 | 0, hb.y1 | 0, e.bld[b], e.bq ? e.bq.b : '', cv.offsetLeft, cv.offsetTop, cv.clientWidth].join() : '';
+  if (sig === ui.radSig) return; ui.radSig = sig;
+  if (!sig) { el.innerHTML = ''; return; }
+  const list = bldButtons(e, b), cx = cv.offsetLeft + (hb.x0 + hb.x1) / 2, cy = cv.offsetTop + (hb.y0 + hb.y1) / 2, r = Math.max(56, (hb.x1 - hb.x0) * .7);
+  const W = cv.offsetLeft + cv.clientWidth, H = cv.offsetTop + cv.clientHeight, n = list.length;
+  el.innerHTML = list.map((k, i) => {
+    const span = Math.min(150, 50 * (n - 1)), a = (90 + span / 2 - (n === 1 ? span / 2 : i * span / (n - 1))) * Math.PI / 180; // fan out along the lower arc, left to right
+    const x = Math.max(cv.offsetLeft + 26, Math.min(W - 26, cx + Math.cos(a) * r)), y = Math.max(cv.offsetTop + 24, Math.min(H - 30, cy + Math.sin(a) * r));
+    const cmd = k === 'info' ? 'info:' + b : k === 'upgrade' ? 'up:' + b : k === 'train' ? 'train:' + e.home : k === 'research' ? 'research' : k === 'platforms' ? 'info:defense' : 'speedup';
+    return `<button class="rb${btnArt(k) ? ' art' : ''}${k === 'speedup' ? ' dis' : ''}" data-pop="${cmd}" data-tip="rb:${k}" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px">${btnIcon(k)}<small>${BTN[k][1]}</small></button>`;
+  }).join('');
+}
+// ----- popups -----
+function openPop(p) { ui.pop = p; ui.popHtml = null; $("pop").classList.remove("hidden"); renderPop(true); }
+function closePop() { ui.pop = null; $('pop').classList.add('hidden'); $('pop-body').innerHTML = ''; }
+function renderPop(force) {
+  if (!ui.pop) return;
+  if (!force && (ui.popHold || performance.now() - ui.popT < 600)) return; // never swap the DOM under a finger / a dragged slider
+  const h = ui.pop.k === 'train' ? trainPop(ui.pop) : bldPop(ui.pop);
+  if (h === null) return closePop();
+  if (h !== ui.popHtml) { ui.popHtml = h; const box = $('pop-body'), top = box.scrollTop, sx = (box.querySelector('.hcards') || {}).scrollLeft; box.innerHTML = h; box.scrollTop = top; if (sx) box.querySelector('.hcards').scrollLeft = sx; }
+}
+function bldPop(p) {
+  const G = st(), e = owner(ME), b = p.b, B = D.BUILD[b]; if (!B) return null;
+  const lv = e.bld[b] || 0, chk = S.bldCheck(e, b), busy = e.bq && e.bq.b === b, c = S.buildCost(e, b), reqs = bldReqs(e, b);
+  let h = `<div class="pop-head"><div class="pop-art">${bldArt(b, lv, chk.locked)}</div><div><h3 class="info" data-tip="bld:${b}">${B.name}</h3><div class="plv">${chk.locked ? '🔒 Locked' : lv ? 'Level ' + lv + (chk.max ? ' · MAX' : '') : 'Not built'}</div></div></div><div class="muted pdesc">${B.desc}</div>`;
+  if (chk.locked) return h + `<h4>Unlock</h4><div class="reqs">${reqs.map(rq => `<button class="rq ${rq.ok ? 'ok' : 'bad'}" data-pop="bld:${rq.go}">${rq.ok ? '✔' : '✘'} ${esc(rq.txt)}</button>`).join('')}</div><p class="muted">Upgrade your HQ to open this plot.</p>`;
+  if (p.mode === 'info') {
+    const rows = []; for (let l = Math.max(1, lv - 1); l <= Math.min(D.BMAX, lv + 3); l++) rows.push(`<tr class="${l === lv ? 'cur' : ''}"><td>Lv ${l}</td>${bldStats(e, b, l).map(([, v]) => `<td>${v}</td>`).join('')}</tr>`);
+    const hd = bldStats(e, b, 1).map(([k]) => `<th>${k}</th>`).join('');
+    return h + `<table class="lvt"><tr><th>Level</th>${hd}</tr>${rows.join('')}</table><div class="row"><button class="b" data-pop="up:${b}">⬆ Upgrade</button>${b === 'shipyard' && lv ? `<button class="b alt" data-pop="train:${e.home}">🚀 Train</button>` : ''}${b === 'lab' && lv ? '<button class="b alt" data-pop="research">🔬 Research</button>' : ''}</div>`;
   }
+  const now = bldStats(e, b, lv), nxt = chk.max ? null : bldStats(e, b, lv + 1);
+  h += `<table class="lvc">${(nxt || now).map(([k], i) => `<tr><td>${k}</td><td>${now[i] ? now[i][1] : '—'}</td>${nxt ? `<td class="arw">→</td><td class="good">${nxt[i][1]}</td>` : ''}</tr>`).join('')}</table>`;
+  if (chk.max) return h + '<p class="good">Max level reached.</p>';
+  if (reqs.length) h += `<h4>Requirements</h4><div class="reqs">${reqs.map(rq => `<button class="rq ${rq.ok ? 'ok' : 'bad'}" ${rq.ok ? '' : `data-pop="bld:${rq.go}"`}>${rq.ok ? '✔' : '✘'} ${esc(rq.txt)}</button>`).join('')}</div>`;
+  if (busy) return h + `<div class="pbusy">🔨 Upgrading to Lv ${lv + 1} · ${secs(e.bq.end - G.tick)}</div>${prog(e.bq.end, e.bq.len)}<div class="row"><button class="b alt dis" data-pop="speedup" data-tip="rb:speedup">⏩ Speed up</button></div>`;
+  h += `<h4>Cost</h4><div class="cost pcost">${costHtml(c, e.res)}<i class="sep">·</i>⏱ ${S.buildTime(e, b)}s</div>`;
+  if (e.bq) h += `<div class="warn">Builders busy: ${D.BUILD[e.bq.b].name} · ${secs(e.bq.end - G.tick)}</div>`;
+  return h + `<button class="b big pgo" ${chk.ok && !e.bq && S.afford(e.res, c) ? '' : 'disabled'} data-a='${JSON.stringify({ type: 'upgrade', b })}'>⬆ ${lv ? 'Upgrade to Lv ' + (lv + 1) : 'Build'}</button>`;
+}
+// Shipyard / Star Base training: hull cards in a row, quantity slider, total cost and time, queue on top
+function trainInfo(G, e, base, d) {
+  const h0 = D.HULLS[d.hull], cc = S.civilCheck(G, ME, d.hull, 1), big = base.id[0] === 's' && h0.size > S.sbYardSize(base);
+  const why = (h0.req && !e.research[h0.req] ? [D.RESEARCH[h0.req].name + ' research'] : []).concat(cc.why, big ? ['Needs an Orbital Yard module here'] : []);
+  const wallet = base.id[0] === 's' ? base.store : e.res; let max = 20;
+  for (const r in d.s.cost) if (d.s.cost[r] > 0) max = Math.min(max, Math.floor((wallet[r] || 0) / d.s.cost[r]));
+  if (D.CIVIL[d.hull]) max = Math.min(max, Math.max(0, cc.lim - cc.have));
+  const per = d.s.time * Math.pow(.92, Math.max(0, e.bld.shipyard - 1)) * (base.id[0] === 's' ? 1 - S.modEff(base, 'shipyard') : 1);
+  return { h0, cc, why, lock: why.length > 0, max: Math.max(0, max), per, wallet };
+}
+function trainPop(p) {
+  const G = st(), e = owner(ME), base = S.byId(G, p.base); if (!base || base.owner !== ME) return null;
+  const designs = Object.values(e.designs).filter(d => !d.npc);
+  if (!p.d || !e.designs[p.d]) { const first = designs.find(d => !trainInfo(G, e, base, d).lock) || designs[0]; p.d = first.id; p.n = 1; }
+  const d = e.designs[p.d], I = trainInfo(G, e, base, d); p.n = Math.max(1, Math.min(Math.max(1, I.max), p.n || 1));
+  let h = `<div class="pop-head"><div class="pop-art">${base.id[0] === 's' ? '<span class="emo">🛰</span>' : bldArt('shipyard', e.bld.shipyard, false)}</div><div><h3>${base.id[0] === 's' ? 'Star Base yard' : 'Shipyard'}</h3><div class="plv">${base.id[0] === 's' ? 'Paid from the depot: ' + D.RES.map(r => ri(r) + fmt(base.store[r])).join(' ') : 'Level ' + e.bld.shipyard + ' · ' + pct(e.bld.shipyard) + '% faster'}</div></div></div>`;
+  const q = e.sq.map((x, i) => ({ x, i })).filter(o => o.x.base === base.id);
+  h += q.length ? `<div class="tq">${q.map(({ x, i }, j) => { const dd = e.designs[x.d], tot = Math.max(1, Math.round(dd.s.time * S.TPS)); return `<div class="tqi"><span>${j ? '⏳' : '🔨'} ${esc(dd.name)} ×${x.n}</span><span class="sp"></span><span class="muted">${x.end ? secs(x.end - G.tick) : 'queued'}</span><button class="ib sm" data-a='${JSON.stringify({ type: 'cancelQueue', i })}'>✕</button>${x.end ? `<div class="bar2"><i style="width:${Math.round(100 * Math.max(0, Math.min(1, 1 - (x.end - G.tick) / tot)))}%"></i></div>` : ''}</div>`; }).join('')}</div>` : '<div class="muted tq0">Queue empty</div>';
+  h += `<div class="hcards">${designs.map(dd => { const J = trainInfo(G, e, base, dd), im = SPR.img('ship-' + dd.hull);
+    return `<button class="hc${dd.id === p.d ? ' on' : ''}${J.lock ? ' lk' : ''}" data-pop="pick:${dd.id}"><div class="hci">${im ? `<img src="${im.src}" alt="">` : '<span class="emo">🚀</span>'}${J.lock ? '<b class="lki">🔒</b>' : ''}</div><div class="hcn">${esc(dd.name)}</div><div class="hct">${J.h0.name} · T${J.h0.size}</div><div class="hcs">♥${dd.s.hp} 🛡${dd.s.armor + dd.s.shield} ⚔${dd.s.weapons.length} · ${dd.s.cmd}cmd</div></button>`; }).join('')}</div>`;
+  const civ = D.CIVIL[d.hull];
+  h += `<div class="tsel"><div class="t"><b>${esc(d.name)}</b><span class="muted">${I.h0.name}${civ ? ` · <span class="info" data-tip="civ:${d.hull}">limit ${I.cc.locked ? '—' : I.cc.have + '/' + I.cc.lim}</span>` : ''}</span></div>`;
+  if (I.lock) return h + `<div class="req">${I.why.map(esc).join(' · ')}</div></div>`;
+  const tot = scale(d.s.cost, p.n);
+  h += `<div class="qty"><button class="b alt sm" data-pop="n:-1">−</button><input id="tr-range" type="range" min="1" max="${Math.max(1, I.max)}" value="${p.n}" ${I.max <= 1 ? 'disabled' : ''}><button class="b alt sm" data-pop="n:1">+</button><button class="b alt sm" data-pop="n:max">Max</button><b id="tr-n">×${p.n}</b></div>
+    <div class="cost pcost" id="tr-cost">${costHtml(tot, I.wallet)}<i class="sep">·</i>⏱ ${Math.ceil(I.per * p.n)}s</div>
+    <button id="tr-go" class="b big pgo" ${I.max >= 1 ? '' : 'disabled'} data-a='${JSON.stringify({ type: 'build', design: d.id, n: p.n, base: base.id })}'>🚀 Train ×${p.n}</button>${I.max < 1 ? `<div class="req">${civ && I.cc.have >= I.cc.lim ? 'Limit reached' : 'Not enough resources'}</div>` : ''}</div>`;
   return h;
 }
+function scale(c, k) { const o = {}; for (const r in c) o[r] = Math.round(c[r] * k); return o; }
+// slider drag: update the numbers in place (re-rendering would drop the drag)
+document.addEventListener('input', ev => {
+  if (ev.target.id !== 'tr-range' || !ui.pop) return;
+  const G = st(), e = owner(ME), p = ui.pop, base = S.byId(G, p.base), d = e.designs[p.d], I = trainInfo(G, e, base, d); p.n = +ev.target.value;
+  $('tr-n').textContent = '×' + p.n; $('tr-cost').innerHTML = costHtml(scale(d.s.cost, p.n), I.wallet) + `<i class="sep">·</i>⏱ ${Math.ceil(I.per * p.n)}s`;
+  const go = $('tr-go'); go.dataset.a = JSON.stringify({ type: 'build', design: d.id, n: p.n, base: base.id }); go.textContent = '🚀 Train ×' + p.n; ui.popHtml = null;
+});
+function popCmd(c) {
+  const [k, v] = c.split(':');
+  if (k === 'close') return closePop();
+  if (k === 'up' || k === 'info' || k === 'bld') { if (D.BUILD[v]) { if (ui.sheet === 'home') { ui.bsel = v; surf(); } openPop({ k: 'bld', b: v, mode: k === 'info' ? 'info' : 'up' }); } return; }
+  if (k === 'train') return openPop({ k: 'train', base: v, d: ui.pop && ui.pop.k === 'train' && ui.pop.base === v ? ui.pop.d : null, n: 1 });
+  if (k === 'research') { closePop(); openSheet('research'); return; }
+  if (k === 'speedup') return toast('⏩ Speed-ups are coming later', null, 1800);
+  if (k === 'pick' && ui.pop) { ui.pop.d = v; ui.pop.n = 1; return renderPop(true); }
+  if (k === 'n' && ui.pop) { const G = st(), e = owner(ME), I = trainInfo(G, e, S.byId(G, ui.pop.base), e.designs[ui.pop.d]); ui.pop.n = v === 'max' ? Math.max(1, I.max) : Math.max(1, Math.min(Math.max(1, I.max), ui.pop.n + +v)); return renderPop(true); }
+}
+
+SF.view.onTap = b => {
+  ui.touchT = 0; const e = owner(ME);
+  if (b && ui.sheet === 'home' && S.bldCheck(e, b).locked) { ui.bsel = null; surf(); openPop({ k: 'bld', b, mode: 'up' }); return; } // locked plot: straight to its unlock popup
+  ui.bsel = b && b !== ui.bsel ? b : null; surf();
+};
 // ---------- ship designer ----------
 function modAllowed(id, h, e) { const m = D.MODS[id]; if (m.bays && !h.bays) return 'Carrier only'; if (m.minSize && h.size < m.minSize) return 'Cruiser+'; if (m.req && !e.research[m.req]) return 'Research'; return ''; }
 function designer() {
@@ -334,8 +437,9 @@ function showReport(id) { ui.view = { rep: id }; renderSheet(); $('sh-body').scr
 
 // ---------- clicks (event delegation) ----------
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-a],[data-sheet],[data-x],[data-cmd],[data-speed],[data-hull],[data-load],[data-pick],[data-rep],[data-col],[data-bsel],[data-sbpick],[data-demo]'); if (!t) return;
+  const t = ev.target.closest('[data-pop],[data-a],[data-sheet],[data-x],[data-cmd],[data-speed],[data-hull],[data-load],[data-pick],[data-rep],[data-col],[data-bsel],[data-sbpick],[data-demo]'); if (!t) return;
   const ds = t.dataset;
+  if (ds.pop !== undefined && ds.a === undefined) { popCmd(ds.pop); return; }
   if (ds.sheet !== undefined) { ui.sheet === ds.sheet ? closeSheet() : openSheet(ds.sheet); return; }
   if (ds.demo) { ui.demo = ds.demo; card(); clearTimeout(ui.demoT); ui.demoT = setTimeout(() => { ui.demo = null; card(); }, 3000); return; } // demolish needs a 2nd tap within 3 s
   if (ds.sbpick !== undefined) { ui.sbPick = ds.sbpick === '' ? null : +ds.sbpick; ui.sbPickBase = ds.sbbase || ui.sbPickBase; card(); return; }
@@ -356,6 +460,8 @@ document.addEventListener('click', ev => {
     if (r.ok && a.type === 'sbModule') { ui.sbPick = null; card(); }
     if (a.type === 'sbDemolish') { ui.demo = null; if (r.ok) { toast('Module demolished: ' + Math.round(D.SB.refund * 100) + '% refunded'); card(); } }
     if (r.ok && a.type === 'jump') select(a.fleet, true);
+    if (r.ok && a.type === 'build' && ui.pop) { toast('🚀 Training ' + esc(owner(ME).designs[a.design].name) + ' ×' + a.n, null, 1800); renderPop(true); }
+    if (r.ok && a.type === 'upgrade' && ui.pop) renderPop(true);
     if (r.ok && a.type === 'launchMine') { ui.fleet = r.id; toast('Fleet launched → mining'); select(r.id); }
     if (r.ok && a.type === 'launch') { closeSheet(); select(r.id, true); toast('Fleet launched: tap the map to send it'); }
     if (r.ok && (a.type === 'colonize' || a.type === 'starbase')) { select(r.id); toast(a.type === 'colonize' ? 'Colony ship on its way' : 'Construction ship on its way'); }
@@ -382,6 +488,9 @@ $('sh-x').onclick = closeSheet;
 $('sh-back').onclick = () => { ui.view = null; renderSheet(); };
 $('spd').onclick = () => { const v = [1, 2, 4, 8]; ui.G.speed = v[(v.indexOf(ui.G.speed) + 1) % v.length]; hud(); };
 for (const id of ['sheet', 'card']) $(id).addEventListener('pointerdown', () => { ui.touchT = performance.now(); });
+$('pop').addEventListener('pointerdown', ev => { ui.popT = performance.now(); ui.popHold = true; if (ev.target.id === 'pop') closePop(); }); // tap the dim backdrop = close
+addEventListener('pointerup', () => { if (ui.popHold) { ui.popHold = false; ui.popT = performance.now(); } }); addEventListener('pointercancel', () => { ui.popHold = false; });
+addEventListener('keydown', ev => { if (ev.key === 'Escape' && ui.pop) closePop(); });
 
 // ---------- map input: drag pan, pinch/wheel zoom, tap select ----------
 // a fleet counts as "selected" when it is mine and is what the card shows; then taps are orders (RoK-style)
@@ -450,7 +559,7 @@ function bindMap(cv) {
 // periodic refresh; skip sheet re-render right after a touch so buttons don't vanish under the finger
 let lastSheet = 0;
 function refresh(force) {
-  hud(); hint();
+  hud(); hint(); renderPop(force);
   const now = performance.now();
   if (ui.sel && (force || now - ui.touchT > 600)) card();
   if (ui.sheet && ui.sheet !== 'design' && (force || (now - lastSheet > 1000 && now - ui.touchT > 600))) { lastSheet = now; renderSheet(); }
@@ -483,6 +592,7 @@ const TIPS = {
   demolish: () => `Demolish this module to free the slot (tap twice to confirm). You get back ${Math.round(D.SB.refund * 100)}% of everything spent on it.`,
   jump: () => 'Jump Gate: instantly move this fleet to another of your Star Bases that has a Jump Gate. Both gates then recharge (120 / 90 / 60 s by gate level).',
   sendmine: () => 'Launches warships from that base (cheapest hulls first, within your command cap) and sends them straight to this field. Hold = 60 per command point; when it is full (or the field runs dry) the fleet flies home, unloads into your resources and rejoins the garrison. The fleet is Passive: it flees home if an enemy targets it.',
+  rb: k => ({ info: 'Info: what each level gives.', upgrade: 'Upgrade: cost, time, requirements and what the next level adds.', train: 'Train ships at this Shipyard.', research: 'Open research.', platforms: 'Defense platforms: one per level guards your home planet in every battle there.', speedup: 'Speed-ups are coming later.' })[k],
   retreat: () => `<b>Retreat</b>: pull this fleet out of the battle and fly home. The enemy gets one free volley at it as it disengages. Any move order mid-battle does the same.`,
   reinforce: () => 'Send this fleet into the battle on your side. It joins as soon as it arrives; several fleets can fight together.',
   autowarp: () => `<b>Auto-warp</b>: during a battle, warp out automatically when the fleet drops below ${Math.round(D.CFG.warpThreshold * 100)}% strength (if the drive is ready).`,
@@ -525,5 +635,5 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-tip]'); if (t && !actionable(t)) showTip(t, 2500); // info targets: tap / click shows the tip
 }, true);
 function markSeen(showLast) { const L = st().log; L.forEach((l, i) => { if (!(showLast && i === L.length - 1)) seen.add(l); }); ui.toasts = true; }
-self.NTUI = { ui, markSeen, init(G) { ui.G = G; bindMap($('map')); }, refresh, select, openSheet, closeSheet, showReport, toast, tap, order, card, deselect };
+self.NTUI = { openPop, closePop, popCmd, ui, markSeen, init(G) { ui.G = G; bindMap($('map')); }, refresh, select, openSheet, closeSheet, showReport, toast, tap, order, card, deselect };
 })();

@@ -12,6 +12,13 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - HUD: compact chips (1.5k, +4) on one row with nowrap. Checked at 412 px and wider.
 - Test: `/workspace/tmp/galaxy/surface-shots.js` (412×915@2.75, 915×412, 1280×800): HUD one row, tap building, upgrade, scaffold, stages, colony; screenshots in `/workspace/minigames/shots/galaxy-surface-*.png`.
 
+## RoK-style building popups + Train popup (2026-11-29, unpushed)
+- Home sheet: the buildings list and shipyard list are gone. Surface + status line (builders / shipyard queue, both tappable) + caps.
+- Tap a building = radial round buttons (Info, Upgrade, Train / Research / Platforms, Speed up placeholder). Locked plot = unlock popup.
+- Centered popups: upgrade (art, now → next stats, ✔/✘ requirements that jump, cost, time, big Upgrade), info (level table), Train (queue + progress, design cards row, slider with −/+ / Max, cost + time, Train; civil limits; same popup for Star Bases, replaces the old sbtrain sheet).
+- Broz's btn-* and popup-frame baked to art/ui (bake-ui.py: buttons at 128 px, frame kept at 512).
+- Puppeteer `/workspace/tmp/galaxy/popup.js` (radial, upgrade, red requirement jump, locked plot, train with Max/slider/queue, civil limit, Star Base train). tips/surface-shots/starbase/shots updated to the popups. SW mg-v52-galaxy-023.
+
 ## RoK-style battles + fleet controls (2026-11-29, unpushed)
 - Battles are ongoing objects (`st.battles`): one exchange of fire every 1 s, 0.6× damage, focus fire, damage ∝ strength^0.7. Even fights last ~17–34 s, 2:1 ~10 s, 4:1 ~6 s. Fleets lock in place, can join (Reinforce / attack anything in it), leave (Retreat or any move = parting volley; Warp = no volley, 20% loss) and auto-warp at 30%. Passive flees, the AI pulls out when clearly losing. Bases fight per exchange (core + platforms + garrison, Weapon Battery per exchange). Reports: before/after including joiners and leavers, duration, 5-second rows with notes.
 - Render: fleets face each other, beams + flashes, floating damage / kill numbers (capped), strength bars "9 → 6", ⚔ badge. Battle card with live bars, Retreat/Warp, Reinforce list (my free fleets within 90, ETA).
