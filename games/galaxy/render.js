@@ -45,7 +45,18 @@ function draw(st, ui, t, alpha) {
       if (p.kind === 'colony' && !SPR.drawColonyDome(g, x, y, r)) { g.fillStyle = st.emp[p.owner].color; g.beginPath(); g.arc(x, y - r * .7, Math.max(2.5, r * .25), Math.PI, 0); g.fill(); } }
     if (cam.z > .7 || p.kind === 'home') label(p.kind === 'home' ? st.emp[p.owner].name : D.PLANET[p.type].name, x, y + r + 12, p.owner ? st.emp[p.owner].color : '#9fb3c8');
   }
-  for (const s of st.starbases) { const [x, y] = toScreen(s.x, s.y); if (onScreen(x, y, 40)) SPR.drawStarbase(g, x, y, 2.6 * u, st.emp[s.owner].color, t); }
+  for (const s of st.starbases) {
+    const [x, y] = toScreen(s.x, s.y), jam = S.modLv(s, 'jammer'), rr = S.D.SB.jamRange * u;
+    if (jam && onScreen(x, y, rr)) { g.save(); g.strokeStyle = '#ff7043aa'; g.setLineDash([3, 6]); g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, rr, 0, 7); g.stroke(); g.restore(); }
+    if (onScreen(x, y, 40)) {
+      SPR.drawStarbase(g, x, y, 2.6 * u * (1 + .08 * (S.sbLv(s) - 1)), st.emp[s.owner].color, t, S.sbLv(s));
+      const lv = S.sbLv(s); if (lv > 1 || (s.mods && s.mods.some(Boolean))) { // level badge + module pips
+        const ms = (s.mods || []).filter(m => m && m.lv), br = 2.6 * u * 1.35;
+        ms.forEach((m, i) => { const a = -Math.PI / 2 + (i - (ms.length - 1) / 2) * .5; const px = x + Math.cos(a) * br, py = y + Math.sin(a) * br, im = SPR.img('mod-' + m.id); g.fillStyle = '#0b1322e6'; g.beginPath(); g.arc(px, py, 8, 0, 7); g.fill(); if (im) g.drawImage(im, px - 7, py - 7, 14, 14); else { g.font = '9px system-ui'; g.textAlign = 'center'; g.fillText(S.D.MODULES[m.id].icon, px, py + 3); } });
+        g.fillStyle = '#ffd54f'; g.font = '700 10px system-ui'; g.textAlign = 'center'; g.fillText('Lv' + lv, x, y + br + 10);
+      }
+    }
+  }
   // fleets
   for (const f of st.fleets) {
     const p = S.pos(st, f, tick), [x, y] = toScreen(p.x, p.y);

@@ -61,3 +61,6 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:4px 5px;b
 .tip{position:fixed;z-index:30;max-width:min(300px,86vw);background:#0b1322f7;border:1px solid #4fc3f7;border-radius:10px;padding:8px 10px;font-size:12.5px;line-height:1.4;color:#e3ecf7;box-shadow:0 6px 20px #000b;pointer-events:none}
 .tip b{color:#fff}.tip .ri{width:14px;height:14px}
 .send{margin-top:8px;border-top:1px solid #1c2a40;padding-top:6px}.send .row{margin-top:5px}
+.sbp{margin-top:6px;border-top:1px solid #1c2a40;padding-top:6px}.sbp .t{display:flex;align-items:center;gap:6px;font-weight:600}.sbp .t .sp{flex:1}
+.slot{border:1px solid #1f2f46;background:#0d1828;border-radius:10px;padding:5px 8px;margin-top:5px}.slot.off{opacity:.55}.slot .t{font-weight:600;font-size:13px}.slot.pick{background:#0f1d31}
+.mi{font-style:normal;width:20px;height:20px;display:inline-grid;place-items:center;font-size:15px}img.mi{width:20px;height:20px}

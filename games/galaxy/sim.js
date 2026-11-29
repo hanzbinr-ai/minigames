@@ -91,11 +91,11 @@ function pos(st, f, t) {
   return { x: f.x0 + dx * s / d, y: f.y0 + dy * s / d, done: s >= d - 1e-6 };
 }
 function objPos(st, o) { return o.id[0] === 'f' ? pos(st, o) : o; }
-function supplyRange(st, owner, kind) { return (kind === 'sb' ? C.supplyBase : C.supplyPlanet) + (st.emp[owner] && st.emp[owner].research.logistics ? 10 : 0); }
+function supplyRange(st, owner, kind, b) { return (kind === 'sb' ? C.supplyBase : C.supplyPlanet) + (st.emp[owner] && st.emp[owner].research.logistics ? 10 : 0) + (b && b.id[0] === 's' ? modEff(b, 'supply') : 0); }
 function inSupply(st, owner, x, y) {
   if (!isEmpire(owner)) return true;
   for (const p of st.planets) if (p.owner === owner && Math.hypot(p.x - x, p.y - y) <= supplyRange(st, owner)) return true;
-  for (const s of st.starbases) if (s.owner === owner && Math.hypot(s.x - x, s.y - y) <= supplyRange(st, owner, 'sb')) return true;
+  for (const s of st.starbases) if (s.owner === owner && Math.hypot(s.x - x, s.y - y) <= supplyRange(st, owner, 'sb', s)) return true;
   return false;
 }
 function fleetSpeed(st, f) {
@@ -103,7 +103,14 @@ function fleetSpeed(st, f) {
   let v = Math.min(...f.ships.map(u => stat(st, f.owner, u.d).spd));
   if (!f.supply) v *= C.supplyDebuff;
   if (f.dmgUntil > st.tick) v *= C.damagedDebuff;
+  const jam = jamSlow(st, f); if (jam) v *= 1 - jam;
   return +v.toFixed(3);
+}
+// Jammer Array: strongest enemy jammer whose range covers the fleet (0 = none)
+function jamSlow(st, f) {
+  let k = 0; if (!st.starbases.length) return 0; const p = pos(st, f);
+  for (const s of st.starbases) if (s.owner !== f.owner && s.mods) { const v = modEff(s, 'jammer'); if (v > k && Math.hypot(s.x - p.x, s.y - p.y) <= D.SB.jamRange) k = v; }
+  return k;
 }
 function fleetAtk(st, f) { return (f.supply ? 1 : C.supplyDebuff) * (f.dmgUntil > st.tick ? C.damagedDebuff : 1); }
 function fleetSensor(st, f) { return Math.max(0, ...f.ships.map(u => stat(st, f.owner, u.d).sensor)); }
@@ -118,6 +125,7 @@ function production(st, owner) {
   if (!e.home) return out;
   for (const r of D.RES) out[r] = bldOut(e.bld[r]);
   for (const p of st.planets) if (p.owner === owner && p.kind === 'colony') out[D.PLANET[p.type].res] += 5;
+  for (const s of st.starbases) if (s.owner === owner) out.energy += modEff(s, 'trader');
   return out;
 }
 function bldOut(lv) { return lv > 0 ? 2 + 2 * lv : 0; } // resource building output per second (Lv 0 = not built = nothing)
@@ -139,7 +147,7 @@ function canWarp(st, f) {
   const e = st.emp[f.owner];
   if (!e || !e.research.warp || f.warpCd > st.tick) return false;
   const p = pos(st, f);
-  return !st.starbases.some(s => s.owner !== f.owner && s.jammer && Math.hypot(s.x - p.x, s.y - p.y) <= C.jamRange);
+  return !st.starbases.some(s => s.owner !== f.owner && ((s.jammer && Math.hypot(s.x - p.x, s.y - p.y) <= C.jamRange) || (modLv(s, 'jammer') && Math.hypot(s.x - p.x, s.y - p.y) <= D.SB.jamRange)));
 }
 // default mining crew at a base: cheapest hulls first (corvettes, frigates...), within the fleet command cap; share 'half' = half the ships
 function minerPicks(st, owner, base, share) {
@@ -148,6 +156,48 @@ function minerPicks(st, owner, base, share) {
   for (const x of list) { if (n >= max) break; if (cmd + x.s.cmd > cap) continue; cmd += x.s.cmd; n++; picks[x.d] = (picks[x.d] || 0) + 1; }
   return { picks, n, cmd, hold: cmd * 60 };
 }
+// ---------- civil ships: HQ unlock, Shipyard level, alive + queued limit by HQ (D.CIVIL) ----------
+function civilCount(st, owner, hull) {
+  const e = st.emp[owner], is = d => e.designs[d] && e.designs[d].hull === hull; let n = 0;
+  for (const b of bases(st, owner)) for (const u of b.garrison) if (is(u.d)) n++;
+  for (const f of st.fleets) if (f.owner === owner) for (const u of f.ships) if (is(u.d)) n++;
+  for (const q of e.sq) if (is(q.d)) n += q.n;
+  return n;
+}
+function civilLimit(e, hull) { const c = D.CIVIL[hull]; if (!c) return Infinity; for (const [hq, n] of c.limit) if (e.bld.hq >= hq) return n; return 0; }
+function civilCheck(st, owner, hull, n) {
+  const c = D.CIVIL[hull]; if (!c) return { ok: true, why: [] };
+  const e = st.emp[owner], why = [];
+  if (e.bld.hq < c.unlock) return { ok: false, locked: true, why: ['Unlocks at HQ ' + c.unlock] };
+  if ((e.bld.shipyard || 0) < c.shipyard) why.push('Needs Shipyard Lv ' + c.shipyard);
+  const have = civilCount(st, owner, hull), lim = civilLimit(e, hull);
+  if (have + (n || 1) > lim) { const next = c.limit.slice().reverse().find(([hq]) => hq > e.bld.hq); why.push(`Limit ${have}/${lim}` + (next ? ` (HQ ${next[0]} for more)` : '')); }
+  return { ok: !why.length, why, have, lim };
+}
+// ---------- Star Base levels + modules (D.SB, D.MODULES) ----------
+const sbLv = b => b.lv || 1;
+function sbMaxLv(e) { return Math.max(1, Math.min(D.SB.maxLv, Math.ceil(e.bld.hq / D.SB.hqPerLv))); }
+function modLv(b, id) { const m = b.mods && b.mods.find(m => m && m.id === id); return m ? m.lv : 0; }
+function modEff(b, id) { const l = modLv(b, id); return l ? D.MODULES[id].eff[l - 1] : 0; }
+function sbLvCost(lv) { return scale(D.SB.lvCost, Math.pow(D.SB.lvGrowth, lv - 2)); } // cost to reach level lv
+function modCost(id, lv) { return scale(D.MODULES[id].cost, Math.pow(D.SB.modGrowth, lv - 1)); }
+function sbYardSize(b) { const l = modLv(b, 'shipyard'); return l ? D.MODULES.shipyard.size[l - 1] : D.SB.sbYardMaxSize; }
+function sbCore(st, b) { const c = stat(st, b.owner, 'sbcore'), k = 1 + D.SB.hpPerLv * (sbLv(b) - 1); return { hp: Math.round(c.hp * k), armor: Math.round(c.armor * k) }; }
+// what = 'lv' | 'mod' (new module in slot) | 'modup' (upgrade the module in slot) -> { ok, why[] } (cost checked by act)
+function sbCheck(st, owner, b, what, slot, mod) {
+  const e = st.emp[owner], lv = sbLv(b), why = [], mods = b.mods || [];
+  if (b.uq) why.push('Base busy');
+  if (what === 'lv') { if (lv >= D.SB.maxLv) return { ok: false, max: true, why: ['Max level'] }; if (lv >= sbMaxLv(e)) why.push('Needs HQ ' + (lv * D.SB.hqPerLv + 1)); }
+  else {
+    if (!(slot >= 0 && slot < D.SB.slots.length)) return { ok: false, why: ['Bad slot'] };
+    if (lv < D.SB.slots[slot]) return { ok: false, locked: true, why: ['Slot opens at Star Base Lv ' + D.SB.slots[slot]] };
+    const m = mods[slot];
+    if (what === 'mod') { if (!D.MODULES[mod]) return { ok: false, why: ['Unknown module'] }; if (m) why.push('Slot in use'); if (modLv(b, mod) || mods.some(x => x && x.id === mod)) why.push('Already on this base'); }
+    else { if (!m) return { ok: false, why: ['Empty slot'] }; if (m.lv >= D.SB.modMax) return { ok: false, max: true, why: ['Max level'] }; if (m.lv >= lv) why.push('Needs Star Base Lv ' + (m.lv + 1)); }
+  }
+  return { ok: !why.length, why };
+}
+const gateAt = (st, f) => { const p = pos(st, f); return st.starbases.find(s => s.owner === f.owner && modLv(s, 'jumpgate') && Math.hypot(s.x - p.x, s.y - p.y) <= D.SB.gateRange); };
 function nearestBase(st, owner, x, y) {
   let best = null, bd = 1e9;
   for (const b of bases(st, owner)) { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } }
@@ -176,7 +226,8 @@ function act(st, owner, a) {
       if (e.rq) return err('Lab busy'); if (e.research[a.id]) return err('Done already');
       if (r.req && !e.research[r.req]) return err('Requires ' + D.RESEARCH[r.req].name);
       if (!afford(e.res, r.cost)) return err('Not enough resources');
-      pay(e.res, r.cost); const t = sec(r.time * Math.pow(.92, bonusLv(e.bld.lab))); e.rq = { id: a.id, end: st.tick + t, len: t }; return ok();
+      pay(e.res, r.cost); const rb = Math.min(.3, st.starbases.reduce((k, s) => k + (s.owner === owner ? modEff(s, 'research') : 0), 0));
+      const t = sec(r.time * Math.pow(.92, bonusLv(e.bld.lab)) * (1 - rb)); e.rq = { id: a.id, end: st.tick + t, len: t }; return ok();
     }
     case 'saveDesign': {
       const c = BT.compile(a.design, e.research); if (!c.ok) return err(c.err);
@@ -189,6 +240,8 @@ function act(st, owner, a) {
       const h = D.HULLS[d.hull]; if (h.req && !e.research[h.req]) return err(h.name + ' needs research');
       if (d.mods.some(m => D.MODS[m].req && !e.research[D.MODS[m].req])) return err('Design uses locked modules');
       const base = byId(st, a.base || e.home); if (!base || base.owner !== owner || (base.kind !== 'home' && base.id[0] !== 's')) return err('Ships are built at home or a Star Base');
+      if (base.id[0] === 's' && h.size > sbYardSize(base)) return err(h.name + ' needs an Orbital Yard module (Lv ' + (h.size >= 4 ? 2 : 1) + ') at this Star Base');
+      const cc = civilCheck(st, owner, d.hull, Math.max(1, Math.min(20, a.n | 0 || 1))); if (!cc.ok) return err(cc.why.join(' · '));
       const n = Math.max(1, Math.min(20, a.n | 0 || 1)), c = scale(d.s.cost, n), wallet = base.id[0] === 's' ? base.store : e.res;
       if (!afford(wallet, c)) return err(base.id[0] === 's' ? 'Star Base supplies too low' : 'Not enough resources');
       pay(wallet, c); e.sq.push({ d: d.id, n, base: base.id, end: 0 }); return ok();
@@ -214,6 +267,30 @@ function act(st, owner, a) {
       const pk = minerPicks(st, owner, base, a.share); if (!pk.n) return err('No warships at this base');
       const r = act(st, owner, { type: 'launch', base: base.id, picks: pk.picks, name: a.name, stance: 'passive' }); if (!r.ok) return r;
       const f = byId(st, r.id); setOrder(st, f, { t: 'mine', target: A.id }, A.x, A.y); return ok({ id: f.id });
+    }
+    case 'sbUpgrade': case 'sbModule': case 'sbModUp': case 'sbDemolish': {
+      const b = byId(st, a.base); if (!b || b.id[0] !== 's' || b.owner !== owner) return err('Not your Star Base');
+      b.mods = b.mods || [null, null, null]; const slot = a.slot | 0;
+      if (a.type === 'sbDemolish') {
+        const m = b.mods[slot]; if (!m) return err('Empty slot'); if (b.uq && b.uq.slot === slot) return err('Under construction');
+        const back = scale(m.spent || {}, D.SB.refund); for (const r in back) e.res[r] += back[r]; b.mods[slot] = null; return ok({ refund: back });
+      }
+      const what = a.type === 'sbUpgrade' ? 'lv' : a.type === 'sbModule' ? 'mod' : 'modup', ck = sbCheck(st, owner, b, what, slot, a.mod);
+      if (!ck.ok) return err(ck.why.join(' · '));
+      const m = b.mods[slot], c = what === 'lv' ? sbLvCost(sbLv(b) + 1) : what === 'mod' ? modCost(a.mod, 1) : modCost(m.id, m.lv + 1);
+      if (!afford(e.res, c)) return err('Not enough resources'); pay(e.res, c);
+      const t = sec(what === 'lv' ? D.SB.lvTime[sbLv(b) + 1] : D.SB.modTime[what === 'mod' ? 1 : m.lv + 1]);
+      if (what === 'mod') b.mods[slot] = { id: a.mod, lv: 0, spent: c };
+      else if (what === 'modup') { for (const r in c) m.spent[r] = (m.spent[r] || 0) + c[r]; }
+      b.uq = { k: what, slot: what === 'lv' ? -1 : slot, end: st.tick + t, len: t }; return ok();
+    }
+    case 'jump': {
+      if (!F) return err('No fleet'); const from = gateAt(st, F); if (!from) return err('Not at a Jump Gate');
+      const to = byId(st, a.to); if (!to || to.id[0] !== 's' || to.owner !== owner || to === from || !modLv(to, 'jumpgate')) return err('Target has no Jump Gate');
+      for (const g of [from, to]) if ((g.gateCd || 0) > st.tick) return err('Jump Gate recharging ' + Math.ceil((g.gateCd - st.tick) / TPS) + 's');
+      F.x0 = F.x1 = to.x + 3; F.y0 = F.y1 = to.y + 3; F.t0 = st.tick; F.order = { t: 'idle' }; F.spd = fleetSpeed(st, F);
+      from.gateCd = st.tick + sec(modEff(from, 'jumpgate')); to.gateCd = st.tick + sec(modEff(to, 'jumpgate'));
+      if (owner === 'player') log(st, owner, (F.name || 'Fleet') + ' jumped through the gate', F.id); return ok();
     }
     case 'move': if (!F) return err('No fleet'); setOrder(st, F, { t: 'move' }, clampX(a.x), clampX(a.y)); return ok();
     case 'stop': if (!F) return err('No fleet'); setOrder(st, F, { t: 'idle' }); return ok();
@@ -277,9 +354,14 @@ function step(st) {
     if (q) {
       const base = byId(st, q.base);
       if (!base || base.owner !== id) e.sq.shift();
-      else if (!q.end) q.end = t + sec(e.designs[q.d].s.time * Math.pow(.92, bonusLv(e.bld.shipyard)));
+      else if (!q.end) q.end = t + sec(e.designs[q.d].s.time * Math.pow(.92, bonusLv(e.bld.shipyard)) * (base.id[0] === 's' ? 1 - modEff(base, 'shipyard') : 1));
       else if (t >= q.end) { base.garrison.push(mkShip(e, q.d)); q.n--; q.end = 0; if (q.n <= 0) { e.sq.shift(); if (id === 'player') log(st, id, e.designs[q.d].name + ' ready at ' + baseName(st, base)); } }
     }
+  }
+  for (const b of st.starbases) if (b.uq && t >= b.uq.end) {
+    const q = b.uq; b.uq = null;
+    if (q.k === 'lv') { const c = stat(st, b.owner, 'sbcore'); b.lv = sbLv(b) + 1; b.hp += c.hp * D.SB.hpPerLv; b.ar += c.armor * D.SB.hpPerLv; if (b.owner === 'player') log(st, 'player', 'Star Base reached level ' + b.lv, b.id); }
+    else { const m = b.mods && b.mods[q.slot]; if (m) { m.lv++; if (b.owner === 'player') log(st, 'player', D.MODULES[m.id].name + (m.lv === 1 ? ' online' : ' reached level ' + m.lv), b.id); } }
   }
   if (t % TPS === 0) repairGarrisons(st);
   for (const f of st.fleets.slice()) if (st.fleets.includes(f)) fleetTick(st, f);
@@ -363,7 +445,7 @@ function arrive(st, f) {
     removeFleet(st, f); return;
   }
   if (o.t === 'starbase') {
-    const sb = { id: nid(st, 's'), owner: f.owner, x: o.x, y: o.y, r: 3, hp: 0, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], jammer: !!e.research.jammer };
+    const sb = { id: nid(st, 's'), owner: f.owner, x: o.x, y: o.y, r: 3, hp: 0, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], jammer: !!e.research.jammer, lv: 1, mods: [null, null, null], uq: null, gateCd: 0 };
     const core = stat(st, f.owner, 'sbcore'); sb.hp = core.hp; sb.ar = core.armor;
     st.starbases.push(sb);
     if (f.owner === 'player') log(st, 'player', 'Star Base online', sb.id);
@@ -413,15 +495,16 @@ function loot(st, win, lose) {
 function defenders(st, b) {
   const list = b.garrison.filter(u => !stat(st, b.owner, u.d).civ).slice();
   const e = st.emp[b.owner], tur = stat(st, b.owner, 'turret');
-  const n = b.kind === 'home' ? e.bld.defense : b.kind === 'colony' ? 1 : 2;
+  const n = b.kind === 'home' ? e.bld.defense : b.kind === 'colony' ? 1 : D.SB.turrets(sbLv(b));
   const turrets = []; for (let i = 0; i < n; i++) turrets.push({ d: 'turret', hp: tur.hp, ar: tur.armor, turret: true });
   const core = b.id[0] === 's' ? [{ d: 'sbcore', hp: b.hp, ar: b.ar, core: true }] : [];
   return core.concat(turrets, list);
 }
+const sbAtk = b => b.id[0] === 's' ? 1 + modEff(b, 'defense') : 1; // Weapon Battery boosts the base side's damage
 function baseBattle(st, f, b) {
   const defs = defenders(st, b);
   const A = sideOf(st, label(st, f.owner, f.name), f.owner, f.ships, fleetAtk(st, f), f.autoWarp && canWarp(st, f) ? C.warpThreshold : 0);
-  const B = sideOf(st, label(st, b.owner, baseName(st, b)), b.owner, defs, 1, 0);
+  const B = sideOf(st, label(st, b.owner, baseName(st, b)), b.owner, defs, sbAtk(b), 0);
   const aB = counts(st, f.owner, f.ships), bB = counts(st, b.owner, defs);
   const res = BT.fight(R(st), A, B);
   writeBack(A); writeBack(B);
@@ -432,7 +515,7 @@ function baseBattle(st, f, b) {
   let outcome;
   if (res.winner === 'A' && f.ships.length) {
     if (b.id[0] === 's') { // star bases are destroyed, never captured; part of the stored supplies drop
-      for (const r of D.RES) f.cargo[r] = (f.cargo[r] || 0) + Math.floor(b.store[r] * C.sbDrop);
+      for (const r of D.RES) f.cargo[r] = (f.cargo[r] || 0) + Math.floor(b.store[r] * C.sbDrop * (1 - modEff(b, 'storage')));
       st.starbases.splice(st.starbases.indexOf(b), 1); outcome = fo + ' destroyed a ' + bo + ' Star Base';
     } else if (b.kind === 'colony' && isEmpire(f.owner) && (!b.garrison.length || !core)) {
       b.owner = f.owner; b.garrison = []; outcome = fo + ' captured a ' + bo + ' colony';
@@ -483,8 +566,16 @@ function npcTick(st) {
   if (t % sec(40) === 0 && st.fleets.filter(f => f.owner === 'pirates').length < 4) spawnPirates(st);
 }
 
-const API = { act, pos, byId, bases, colonies, colonyCap, cmdCap, cmdOf, power, nearestBase, stat, buildCost, afford, rand, civil, dist, pendingCivil, production, bldCheck, bldOut, minerPicks };
+const API = { act, pos, byId, bases, colonies, colonyCap, cmdCap, cmdOf, power, nearestBase, stat, buildCost, afford, rand, civil, dist, pendingCivil, production, bldCheck, bldOut, minerPicks, civilCheck, civilCount, civilLimit, sbLv, sbMaxLv, sbCheck, sbLvCost, modCost, modLv, modEff, sbYardSize, sbCore, sbAtk, jamSlow, gateAt };
 function save(st) { return JSON.stringify(st); }
-function load(s) { const st = JSON.parse(s); if (!st || st.v !== 1) throw new Error('bad save'); return st; }
+function load(s) { const st = JSON.parse(s); if (!st || st.v !== 1) throw new Error('bad save'); return migrate(st); }
+// older saves: star bases get level/modules; civil template designs pick up current hull costs/times (ships already built are kept)
+function migrate(st) {
+  for (const b of st.starbases) { if (!b.lv) b.lv = 1; if (!b.mods) b.mods = [null, null, null]; if (b.uq === undefined) b.uq = null; if (!b.gateCd) b.gateCd = 0; }
+  for (const id in st.emp) for (const d of Object.values(st.emp[id].designs)) {
+    const t = d.tpl && D.HULLS[d.hull] && D.HULLS[d.hull].civ && D.TEMPLATES.find(x => x.id === d.id); if (t) d.s = BT.compile(t, null, true).s;
+  }
+  return st;
+}
 return Object.assign({ D, BT, DT, TPS, sec, newGame, step, save, load, fleetSpeed, fleetSensor, inSupply, supplyRange, canWarp, warp, fleetBattle, baseBattle, newFleet, mkShip, buildTime, isEmpire, objPos, counts }, API);
 });

@@ -31,6 +31,24 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
   - Ships can still be built at Shipyard Lv 0 (base speed). Only the speed bonus needs the building.
 - Colony cap = 1 + floor((HQ−1)/2), +1 each from Colonial Admin I and II.
 - Star Base: up to 2. It works as a supply depot (send resources in, train ships there with depot supplies), repairs its garrison and launches fleets. With the Warp Jammer research it blocks enemy warps within 25 units.
+- Civil ships (`D.CIVIL`, enforced in the `build` act):
+  - Colony Ship: unlocks at HQ 5, needs Shipyard 3. Limit (alive + queued) 1 / 2 / 3 at HQ 5 / 8 / 12. Costs M900 C600 G300, 20 s.
+  - Construction Ship: unlocks at HQ 4, needs Shipyard 2. Limit 1 / 2 / 3 at HQ 4 / 7 / 11. Costs M600 C250 G250 E150, 12 s.
+  - Civil ships are built one at a time (no +5).
+- Star Base levels (`D.SB`): Lv 1–5, max = ceil(HQ / 3), so Lv 2/3/4/5 need HQ 4/7/10/13.
+  - Upgrade costs from the treasury: Lv 2 M600 C400 G200 (30 s), Lv 3 M1080 C720 G360 (45 s), Lv 4 M1944 C1296 G648 (60 s), Lv 5 M3499 C2333 G1166 (75 s).
+  - Each level gives +25% core hull/armor. Defense platforms are 2/2/3/3/4.
+  - Module slots open at Lv 1, 2 and 4. Each module is Lv 1–3, can't exceed the base level, and only one of each fits per base. Module cost ×1.7 per level; build times are 15/25/35 s. One build at a time per base.
+  - Demolishing a module (two taps) refunds 50% of everything spent on it.
+- Modules (`D.MODULES`; Lv 1 / 2 / 3):
+  - Research Station: research −5/8/12% time (all bases stack, max 30%).
+  - Storage Vault: 30/50/70% of the depot is protected when the base falls.
+  - Orbital Yard: ships train 10/20/30% faster there, and it can train bigger hulls (without it, hull size ≤ 2; Lv 1 adds Cruiser, Lv 2+ adds Battleship/Carrier).
+  - Weapon Battery: +25/50/80% base-side damage.
+  - Trade Hub: +3/6/10 energy/s.
+  - Supply Relay: +10/20/30 supply range.
+  - Jammer Array: enemies within 25 move 30/40/50% slower and can't Warp Retreat.
+  - Jump Gate: a fleet within 5 units of one of your gates can jump instantly to another gate base. Both gates then recharge for 120/90/60 s (by each gate's level).
 - Supply range: 30 units around your planets and 35 around Star Bases (+10 with Logistics). Fleets outside it get −20% speed and −20% attack.
 
 ## Fleets

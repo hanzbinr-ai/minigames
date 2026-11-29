@@ -124,8 +124,9 @@ function drawBackground(g, w, h, ox, oy) { // painted nebula tile with slow para
   if (!bgPat) bgPat = g.createPattern(im, 'repeat');
   g.save(); g.fillStyle = bgPat; const m = new DOMMatrix().translateSelf(-ox, -oy).scaleSelf(.6, .6); bgPat.setTransform(m); g.fillRect(0, 0, w, h); g.restore(); return true;
 }
-function drawStarbase(g, x, y, r, color, t) {
-  const im = img('starbase');
+for (let i = 1; i <= 5; i++) define('starbase-' + i, ['starbase-' + i]); // per-level Star Base art (optional, lazily probed)
+function drawStarbase(g, x, y, r, color, t, lv) {
+  const im = (lv && img('starbase-' + lv)) || img('starbase');
   if (im) { const s = r * 2.6; g.drawImage(im, x - s / 2, y - s / 2, s, s); }
   else {
     g.save(); g.translate(x, y); g.rotate(t * .2);

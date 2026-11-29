@@ -1,7 +1,7 @@
 # Blackhole Throne: progress
 
 ## Status (2026-11-26, v0.1.0)
-Playable browser prototype, single player against 3 AI empires, pirates and 2 monsters. It is listed in the portal (`games.json` id `galaxy`) and cached by `sw.js` (cache `mg-v48-galaxy-019`).
+Playable browser prototype, single player against 3 AI empires, pirates and 2 monsters. It is listed in the portal (`games.json` id `galaxy`) and cached by `sw.js` (cache `mg-v49-galaxy-020`).
 
 ## Planet city view (2026-11-26, unpushed)
 - `surface.js` (`NTSurf`): RoK-style planet surface at the top of the Home sheet, plus a Colony sheet ("Open planet" on an owned colony's card). One small canvas, redrawn only when its signature changes (levels, queue, selection, countdown second, art arriving, size); it rides `U.refresh` so it pauses with the rAF loop when the tab is hidden.
@@ -11,6 +11,13 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - Bake: `python3 games/galaxy/tools/bake-surface.py` (surfaces 810 px wide, buildings 320 px, layout copied) writes `art/surface/*.webp`. Commit only `art/surface/`.
 - HUD: compact chips (1.5k, +4) on one row with nowrap. Checked at 412 px and wider.
 - Test: `/workspace/tmp/galaxy/surface-shots.js` (412×915@2.75, 915×412, 1280×800): HUD one row, tap building, upgrade, scaffold, stages, colony; screenshots in `/workspace/minigames/shots/galaxy-surface-*.png`.
+
+## Civil-ship gates + Star Base levels/modules (2026-11-29, unpushed)
+- Numbers are in DESIGN.md (Bases). Logic is in sim.js: `civilCheck`/`civilCount`/`civilLimit`, `sbCheck`/`sbLvCost`/`modCost`/`modEff`, `jamSlow`, `gateAt`, and acts `sbUpgrade`/`sbModule`/`sbModUp`/`sbDemolish`/`jump`. Old saves are migrated (bases get Lv 1 and empty slots; civil template designs are re-costed).
+- UI: the Star Base card has a level row, 3 slots, an 8-module picker, module upgrade, and demolish with a 2-tap confirm. The fleet card shows "🚀 Jump to Star Base N" with the cooldown when parked at a gate. The shipyard list shows civil locks, limits and an Orbital Yard requirement. Tooltips: civ, sblv, mod, demolish, jump.
+- Map: Star Base art by level (`art/starbase-1..5.webp`), module pips (`art/ui/mod-*.webp`), an "Lv N" badge and a dashed jammer ring.
+- Art bake: `tools/bake-art.py` (top-level art-src/*.png → art/*.webp; starbase 256 px) and `tools/bake-ui.py` (mod-* and res-* icons at 64 px).
+- Tests: test-sim sections for civil gates, Star Base and modules (jammer, jump, demolish, migration, AI under the limits); puppeteer `/workspace/tmp/galaxy/starbase.js`; shots `galaxy-starbase-{card,picker,mods,demolish,map,jammer}-*.png` and `galaxy-civil-locked-*.png`.
 
 ## One-tap miners (2026-11-26, unpushed)
 - The asteroid card has a "Send miners" panel: up to 3 bases with warships (home first, then nearest), each with `⛏ Send from <base> (N ships, hold X)` plus `½ (n)`. One tap sends sim action `launchMine` {base, target, share}: it validates the field, picks the cheapest hulls first within the command cap (`S.minerPicks`), launches a Passive fleet and orders it to mine. Toast "Fleet launched → mining"; errors come back from act().

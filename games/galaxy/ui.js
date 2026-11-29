@@ -63,6 +63,43 @@ function sendMiners(G, o) {
   if (!sel.length && !bs.length) h += '<div class="row"><button class="b alt" data-sheet="home">🛠 Build ships first</button></div>';
   return h;
 }
+function jumpRow(G, f) {
+  const from = S.gateAt(G, f); if (!from) return '';
+  const to = G.starbases.filter(s => s !== from && s.owner === ME && S.modLv(s, 'jumpgate'));
+  if (!to.length) return '<div class="muted">🚪 At a Jump Gate · build a second gate at another Star Base to jump</div>';
+  return `<div class="row">${to.map(s => { const cd = Math.max(from.gateCd || 0, s.gateCd || 0) - G.tick; return `<button class="b" data-tip="jump" ${cd > 0 ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'jump', fleet: f.id, to: s.id })}'>🚪 Jump to Star Base ${G.starbases.filter(x => x.owner === ME).indexOf(s) + 1}${cd > 0 ? ' · ' + secs(cd) : ''}</button>`; }).join('')}</div>`;
+}
+// Star Base level + 3 module slots (own bases). Empty slot -> picker (ui.sbPick = slot). Everything goes through act().
+const modIcon = id => { const im = SPR.img('mod-' + id); return im ? `<img class="ri mi" src="${im.src}" alt="">` : `<span class="mi">${D.MODULES[id].icon}</span>`; };
+for (const id in D.MODULES) { SPR.define('mod-' + id, ['ui/mod-' + id]); SPR.ready('mod-' + id); } // preload so the picker shows painted icons at once
+function sbPanel(G, b) {
+  const e = owner(ME), lv = S.sbLv(b), q = b.uq, left = q ? secs(q.end - G.tick) : '';
+  const up = S.sbCheck(G, ME, b, 'lv');
+  let h = `<div class="sbp"><div class="t"><span class="info" data-tip="sblv">⭐ Star Base Lv ${lv}/${D.SB.maxLv}</span><span class="sp"></span>${q && q.k === 'lv' ? '⏳ ' + left
+    : up.max ? '<span class="muted">Max</span>' : `<button class="b sm" ${up.ok ? '' : 'disabled'} data-a='${JSON.stringify({ type: 'sbUpgrade', base: b.id })}'>Upgrade · ${D.SB.lvTime[lv + 1]}s</button>`}</div>`;
+  if (!up.ok && !up.max && !(q && q.k === 'lv')) h += `<div class="req">${up.why.map(esc).join(' · ')}</div>`;
+  if (!up.max && !(q && q.k === 'lv')) h += `<div class="cost">${costHtml(S.sbLvCost(lv + 1), e.res)}</div>`;
+  if (ui.sbPick != null && ui.sbPickBase === b.id && !(b.mods || [])[ui.sbPick]) {
+    const slot = ui.sbPick;
+    h += `<div class="t" style="margin-top:6px">Slot ${slot + 1}: pick a module<span class="sp"></span><button class="b sm alt" data-sbpick="">Cancel</button></div>`;
+    for (const id in D.MODULES) {
+      const M = D.MODULES[id], ck = S.sbCheck(G, ME, b, 'mod', slot, id), c = S.modCost(id, 1);
+      h += `<div class="slot pick"><div class="t">${modIcon(id)}<span class="info" data-tip="mod:${id}">${M.name}</span><span class="sp"></span><button class="b sm" ${ck.ok ? '' : 'disabled'} data-a='${JSON.stringify({ type: 'sbModule', base: b.id, slot, mod: id })}'>Build · ${D.SB.modTime[1]}s</button></div>
+        <div class="muted">${M.txt(M.eff[0], 1)}</div>${ck.ok ? '' : `<div class="req">${ck.why.map(esc).join(' · ')}</div>`}<div class="cost">${costHtml(c, e.res)}</div></div>`;
+    }
+    return h + '</div>';
+  }
+  D.SB.slots.forEach((need, i) => {
+    const m = (b.mods || [])[i], busy = q && q.slot === i;
+    if (lv < need) { h += `<div class="slot off"><div class="t">🔒 Slot ${i + 1}<span class="sp"></span><span class="muted">opens at Star Base Lv ${need}</span></div></div>`; return; }
+    if (!m) { h += `<div class="slot"><div class="t">➕ Slot ${i + 1} · empty<span class="sp"></span><button class="b sm" ${q ? 'disabled' : ''} data-sbpick="${i}" data-sbbase="${b.id}">Add module</button></div></div>`; return; }
+    const M = D.MODULES[m.id], ck = S.sbCheck(G, ME, b, 'modup', i);
+    h += `<div class="slot"><div class="t">${modIcon(m.id)}<span class="info" data-tip="mod:${m.id}">${M.name}</span> <span class="muted">${m.lv ? 'Lv ' + m.lv : 'building'}</span><span class="sp"></span>${busy ? '⏳ ' + left
+      : ck.max ? '<span class="muted">Max</span>' : `<button class="b sm" ${ck.ok ? '' : 'disabled'} data-a='${JSON.stringify({ type: 'sbModUp', base: b.id, slot: i })}'>⬆ Lv ${m.lv + 1}</button>`}${busy ? '' : ui.demo === b.id + ':' + i ? `<button class="b sm red" data-tip="demolish" data-a='${JSON.stringify({ type: 'sbDemolish', base: b.id, slot: i })}'>Confirm 🗑 +${Math.round(D.SB.refund * 100)}%</button>` : `<button class="b sm red" data-tip="demolish" data-demo="${b.id}:${i}">🗑</button>`}</div>
+      ${m.lv ? `<div class="muted">${M.txt(M.eff[m.lv - 1], m.lv)}${m.id === 'jumpgate' && b.gateCd > G.tick ? ' · recharging ' + secs(b.gateCd - G.tick) : ''}</div>` : ''}${!busy && !ck.ok && !ck.max ? `<div class="req">${ck.why.map(esc).join(' · ')}</div>` : ''}${!busy && !ck.max ? `<div class="cost">${costHtml(S.modCost(m.id, m.lv + 1), e.res)}</div>` : ''}</div>`;
+  });
+  return h + '</div>';
+}
 function card() {
   const c = $('card'), G = st(), o = ui.sel && S.byId(G, ui.sel);
   if (!ui.sel) { c.classList.add('hidden'); return; }
@@ -94,7 +131,7 @@ function card() {
       const warpOk = owner(ME).research.warp, cd = o.warpCd > G.tick ? ' ' + secs(o.warpCd - G.tick) : '';
       h += `<div class="row"><button class="b alt" data-a='${JSON.stringify({ type: 'stop', fleet: o.id })}'>■ Stop</button><button class="b alt" data-a='${JSON.stringify({ type: 'return', fleet: o.id })}'>⌂ Return</button>
         ${warpOk ? `<button class="b red" data-tip="warp" data-a='${JSON.stringify({ type: 'warp', fleet: o.id })}'>⚡ Warp${cd}</button><button class="b sm ${o.autoWarp ? 'on' : 'alt'}" data-tip="autowarp" data-a='${JSON.stringify({ type: 'autoWarp', fleet: o.id, on: !o.autoWarp })}'>Auto-warp at 30%: ${o.autoWarp ? 'ON' : 'OFF'}</button>` : '<span class="muted info" data-tip="warp">Warp Retreat: research it</span>'}</div>
-        <div class="muted" style="margin-top:6px">Tap the map to move (redirect anytime) · tap enemies to attack · asteroids to mine</div>`;
+        ${jumpRow(G, o)}<div class="muted" style="margin-top:6px">Tap the map to move (redirect anytime) · tap enemies to attack · asteroids to mine</div>`;
     } else h += `<div class="row">${withF('⚔ Attack', { type: 'chase', target: o.id })}</div>`;
   } else if (o.id[0] === 'p') {
     const e = o.owner && owner(o.owner), pt = D.PLANET[o.type];
@@ -109,7 +146,8 @@ function card() {
   } else if (o.id[0] === 's') {
     const e = owner(o.owner), core = S.stat(G, o.owner, 'sbcore');
     h = `<h3>🛰 Star Base <span style="color:${e.color}">${esc(e.name)}</span><button class="ib x" data-x>✕</button></h3>
-      <div class="muted">Hull ${Math.round(o.hp)}/${core.hp} · armor ${Math.round(o.ar)}/${core.armor}${o.jammer ? ' · Warp Jammer' : ''} · destroyed (not captured) if defeated</div>`;
+      <div class="muted">Lv ${S.sbLv(o)} · Hull ${Math.round(o.hp)}/${S.sbCore(G, o).hp} · armor ${Math.round(o.ar)}/${S.sbCore(G, o).armor}${o.jammer ? ' · Warp Jammer' : ''} · destroyed (not captured) if defeated</div>`;
+    if (o.owner === ME) h += sbPanel(G, o);
     if (o.owner === ME) h += `<div class="muted">Supplies: ${D.RES.map(r => ri(r) + fmt(o.store[r])).join(' ')} · garrison: ${counts(ME, o.garrison)}</div>
       <div class="row"><button class="b alt" data-a='${JSON.stringify({ type: 'deposit', base: o.id, amount: 200 })}'>Send 200 each to depot</button><button class="b alt" data-a='{"view":"sbtrain","base":"${o.id}"}'>Train ships here</button><button class="b alt" data-sheet="fleets">🚀 Launch</button></div>`;
     else h += `<div class="row">${withF('⚔ Attack', { type: 'attack', target: o.id })}</div>`;
@@ -228,10 +266,12 @@ function shipyard(base) {
   let h = '<h4>Shipyard</h4>';
   e.sq.forEach((q, i) => { if (q.base === base.id) h += `<div class="it"><div class="t">⏳ ${esc(e.designs[q.d].name)} ×${q.n}<span class="sp"></span>${q.end ? secs(q.end - G.tick) : 'queued'}<button class="b sm alt" data-a='${JSON.stringify({ type: 'cancelQueue', i })}'>✕</button></div></div>`; });
   for (const d of Object.values(e.designs)) {
-    if (d.npc) continue; const h0 = D.HULLS[d.hull], lock = h0.req && !e.research[h0.req];
-    h += `<div class="it"><div class="t">${esc(d.name)} <span class="muted">${h0.name}${lock ? ' 🔒' : ''}</span><span class="sp"></span>
-      <button class="b sm" ${lock ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'build', design: d.id, n: 1, base: base.id })}'>+1</button><button class="b sm alt" ${lock ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'build', design: d.id, n: 5, base: base.id })}'>+5</button></div>
-      <div class="cost">${costHtml(d.s.cost, wallet)} · ${d.s.cmd} cmd · ${d.s.time}s</div></div>`;
+    if (d.npc) continue; const h0 = D.HULLS[d.hull], cc = S.civilCheck(G, ME, d.hull, 1), big = base.id[0] === 's' && h0.size > S.sbYardSize(base);
+    const why = (h0.req && !e.research[h0.req] ? [D.RESEARCH[h0.req].name + ' research'] : []).concat(cc.why, big ? ['Needs an Orbital Yard module here'] : []);
+    const lock = why.length > 0, lock5 = lock || (D.CIVIL[d.hull] && !S.civilCheck(G, ME, d.hull, 5).ok);
+    h += `<div class="it${cc.locked ? ' locked' : ''}"><div class="t">${esc(d.name)} <span class="muted${D.CIVIL[d.hull] ? ' info' : ''}" ${D.CIVIL[d.hull] ? `data-tip="civ:${d.hull}"` : ''}>${h0.name}${lock ? ' 🔒' : ''}${D.CIVIL[d.hull] && !cc.locked ? ` · ${cc.have}/${cc.lim}` : ''}</span><span class="sp"></span>
+      <button class="b sm" ${lock ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'build', design: d.id, n: 1, base: base.id })}'>+1</button>${D.CIVIL[d.hull] ? '' : `<button class="b sm alt" ${lock5 ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'build', design: d.id, n: 5, base: base.id })}'>+5</button>`}</div>
+      ${lock ? `<div class="req">${why.map(esc).join(' · ')}</div>` : ''}<div class="cost">${costHtml(d.s.cost, wallet)} · ${d.s.cmd} cmd · ${d.s.time}s</div></div>`;
   }
   return h;
 }
@@ -275,9 +315,11 @@ function showReport(id) { ui.view = { rep: id }; renderSheet(); $('sh-body').scr
 
 // ---------- clicks (event delegation) ----------
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-a],[data-sheet],[data-x],[data-cmd],[data-speed],[data-hull],[data-load],[data-pick],[data-rep],[data-col],[data-bsel]'); if (!t) return;
+  const t = ev.target.closest('[data-a],[data-sheet],[data-x],[data-cmd],[data-speed],[data-hull],[data-load],[data-pick],[data-rep],[data-col],[data-bsel],[data-sbpick],[data-demo]'); if (!t) return;
   const ds = t.dataset;
   if (ds.sheet !== undefined) { ui.sheet === ds.sheet ? closeSheet() : openSheet(ds.sheet); return; }
+  if (ds.demo) { ui.demo = ds.demo; card(); clearTimeout(ui.demoT); ui.demoT = setTimeout(() => { ui.demo = null; card(); }, 3000); return; } // demolish needs a 2nd tap within 3 s
+  if (ds.sbpick !== undefined) { ui.sbPick = ds.sbpick === '' ? null : +ds.sbpick; ui.sbPickBase = ds.sbbase || ui.sbPickBase; card(); return; }
   if (ds.col) { ui.col = ds.col; ui.sheet = null; openSheet('colony'); return; }
   if (ds.bsel !== undefined) { ui.bsel = ds.bsel || null; ui.lastHtml = null; renderSheet(); return; }
   if (ds.x !== undefined) { ui.sel = null; ui.mark = null; card(); return; }
@@ -292,6 +334,9 @@ document.addEventListener('click', ev => {
     if (a.focus) { closeSheet(); select(a.focus, true); return; }
     if (a.view) { openSheet(a.view, { base: a.base }); return; }
     const r = act(a);
+    if (r.ok && a.type === 'sbModule') { ui.sbPick = null; card(); }
+    if (a.type === 'sbDemolish') { ui.demo = null; if (r.ok) { toast('Module demolished: ' + Math.round(D.SB.refund * 100) + '% refunded'); card(); } }
+    if (r.ok && a.type === 'jump') select(a.fleet, true);
     if (r.ok && a.type === 'launchMine') { ui.fleet = r.id; toast('Fleet launched → mining'); select(r.id); }
     if (r.ok && a.type === 'launch') { closeSheet(); select(r.id, true); toast('Fleet launched: tap the map to send it'); }
     if (r.ok && (a.type === 'colonize' || a.type === 'starbase')) { select(r.id); toast(a.type === 'colonize' ? 'Colony ship on its way' : 'Construction ship on its way'); }
@@ -375,6 +420,11 @@ const TIPS = {
   stance: k => ({ aggressive: '<b>Aggressive</b>: when idle or moving, chases any enemy that enters sensor range.', defensive: "<b>Defensive</b>: holds its order and doesn't chase. It still fights when attacked.",
     passive: '<b>Passive</b>: avoids fights. Flees to the nearest base when an enemy targets it.' })[k],
   warp: () => `<b>Warp Retreat</b>: instantly jump back to the nearest base. The fleet loses ${Math.round(D.CFG.warpLoss * 100)}% of its ships, is damaged (−25%) for ${D.CFG.warpDamaged}s, and the drive cools down for ${D.CFG.warpCooldown}s. Blocked near enemy jammers. Needs the Warp research.`,
+  civ: k => { const c = D.CIVIL[k], ck = S.civilCheck(st(), ME, k, 1); return `<b>${D.HULLS[k].name}</b>: unlocks at HQ ${c.unlock}, needs Shipyard Lv ${c.shipyard}. Max alive + queued: ${c.limit.slice().reverse().map(([hq, n]) => `${n} at HQ ${hq}+`).join(', ')}.${ck.why.length ? `<br><span class="req">${ck.why.map(esc).join(' · ')}</span>` : ''}`; },
+  sblv: () => `Star Base level 1-${D.SB.maxLv}; max = HQ level ÷ ${D.SB.hqPerLv} (rounded up). Each level: +${Math.round(D.SB.hpPerLv * 100)}% hull and armor, more defense platforms. Module slots open at Lv ${D.SB.slots.join(', ')}; a module's level can't exceed the base level.`,
+  mod: k => { const M = D.MODULES[k]; return `<b>${modIcon(k)} ${M.name}</b><br>${M.eff.map((v, i) => `Lv ${i + 1}: ${M.txt(v, i + 1)}`).join('<br>')}<br>One per base. Demolish refunds ${Math.round(D.SB.refund * 100)}%.`; },
+  demolish: () => `Demolish this module to free the slot (tap twice to confirm). You get back ${Math.round(D.SB.refund * 100)}% of everything spent on it.`,
+  jump: () => 'Jump Gate: instantly move this fleet to another of your Star Bases that has a Jump Gate. Both gates then recharge (120 / 90 / 60 s by gate level).',
   sendmine: () => 'Launches warships from that base (cheapest hulls first, within your command cap) and sends them straight to this field. Hold = 60 per command point; when it is full (or the field runs dry) the fleet flies home, unloads into your resources and rejoins the garrison. The fleet is Passive: it flees home if an enemy targets it.',
   autowarp: () => `<b>Auto-warp</b>: during a battle, warp out automatically when the fleet drops below ${Math.round(D.CFG.warpThreshold * 100)}% strength (if the drive is ready).`,
   stat: k => ({ speed: 'Map units per second. Set by the slowest ship and engines. −20% outside supply, −25% while warp-damaged.',

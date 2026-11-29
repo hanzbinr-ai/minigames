@@ -167,5 +167,78 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   for (let i = 0; i < 6000 && st.fleets.includes(f); i++) { S.step(st); if (Object.values(f.cargo).some(v => v > 0)) mined = true; }
   ok(mined && !st.fleets.includes(f) && home.garrison.length === g0, `miners filled the hold, came home and rejoined (+${Math.floor(e.res[ast.res] - m0)} ${ast.res} incl. production)`);
 }
+// 10. civil ships gated by HQ / Shipyard and limited by HQ level
+{
+  const st = S.newGame(41), e = st.emp.player; for (const r of D.RES) e.res[r] = 1e6;
+  let r = S.act(st, 'player', { type: 'build', design: 'colonyship', n: 1 }); ok(!r.ok && /Unlocks at HQ 5/.test(r.err), 'colony ship locked before HQ 5: ' + r.err);
+  r = S.act(st, 'player', { type: 'build', design: 'builder', n: 1 }); ok(!r.ok && /Unlocks at HQ 4/.test(r.err), 'construction ship locked before HQ 4: ' + r.err);
+  Object.assign(e.bld, { hq: 5, shipyard: 2 });
+  r = S.act(st, 'player', { type: 'build', design: 'colonyship', n: 1 }); ok(!r.ok && /Needs Shipyard Lv 3/.test(r.err), 'colony ship needs Shipyard 3: ' + r.err);
+  e.bld.shipyard = 3;
+  ok(S.act(st, 'player', { type: 'build', design: 'colonyship', n: 1 }).ok, 'colony ship allowed at HQ 5 + Shipyard 3');
+  r = S.act(st, 'player', { type: 'build', design: 'colonyship', n: 1 }); ok(!r.ok && /Limit 1\/1 \(HQ 8 for more\)/.test(r.err), 'colony ship limit 1 at HQ 5 (queued counts): ' + r.err);
+  ok(S.act(st, 'player', { type: 'build', design: 'builder', n: 1 }).ok && !S.act(st, 'player', { type: 'build', design: 'builder', n: 1 }).ok, 'construction ship limit 1 at HQ 4-6');
+  e.bld.hq = 8; ok(S.act(st, 'player', { type: 'build', design: 'colonyship', n: 1 }).ok && S.civilCount(st, 'player', 'colony') === 2, 'HQ 8 allows a 2nd colony ship');
+  ok(D.HULLS.colony.cost.metal >= 3 * 300 && D.HULLS.colony.time >= 3 * 6, 'colony ship ~3x cost and longer build');
+}
+// 11. Star Base levels, slots, modules, effects, refund, jammer, jump gate, old saves
+{
+  const st = S.newGame(51), e = st.emp.player, home = S.byId(st, e.home); for (const r of D.RES) e.res[r] = 1e6;
+  const mk = (x, y) => { const sb = { id: 's' + (900 + st.starbases.length), owner: 'player', x, y, r: 3, hp: 2200, ar: 0, store: { metal: 1000, crystal: 1000, gas: 1000, energy: 1000 }, garrison: [], jammer: false, lv: 1, mods: [null, null, null], uq: null, gateCd: 0 }; st.starbases.push(sb); return sb; };
+  const A = mk(home.x + 25, home.y - 25), B2 = mk(home.x + 60, home.y - 10);
+  const run = sb => { while (sb.uq) S.step(st); };
+  const act = a => S.act(st, 'player', a);
+  let r = act({ type: 'sbUpgrade', base: A.id }); ok(!r.ok && /Needs HQ 4/.test(r.err), 'Star Base Lv 2 needs HQ 4: ' + r.err);
+  r = act({ type: 'sbModule', base: A.id, slot: 1, mod: 'trader' }); ok(!r.ok && /Slot opens at Star Base Lv 2/.test(r.err), 'slot 2 locked at Lv 1: ' + r.err);
+  const pe0 = S.production(st, 'player').energy;
+  ok(act({ type: 'sbModule', base: A.id, slot: 0, mod: 'trader' }).ok, 'Trade Hub built in slot 1'); run(A);
+  ok(S.production(st, 'player').energy === pe0 + D.MODULES.trader.eff[0], `Trade Hub adds energy (+${D.MODULES.trader.eff[0]}/s)`);
+  r = act({ type: 'sbModUp', base: A.id, slot: 0 }); ok(!r.ok && /Needs Star Base Lv 2/.test(r.err), 'module level capped by Star Base level: ' + r.err);
+  e.bld.hq = 4; ok(act({ type: 'sbUpgrade', base: A.id }).ok, 'Star Base Lv 2 at HQ 4'); run(A);
+  ok(S.sbLv(A) === 2 && A.hp > 2200 && !act({ type: 'sbUpgrade', base: A.id }).ok, 'Lv 2 raises hull; Lv 3 blocked until HQ 7');
+  ok(act({ type: 'sbModule', base: A.id, slot: 1, mod: 'supply' }).ok, 'slot 2 opens at Lv 2'); run(A);
+  ok(S.supplyRange(st, 'player', 'sb', A) === S.supplyRange(st, 'player', 'sb') + 10, 'Supply Relay adds supply range');
+  ok(!act({ type: 'sbModule', base: A.id, slot: 2, mod: 'defense' }).ok, 'slot 3 locked until Lv 4');
+  e.bld.hq = 12; for (let i = 0; i < 2; i++) { act({ type: 'sbUpgrade', base: A.id }); run(A); }
+  ok(S.sbLv(A) === 4 && act({ type: 'sbModule', base: A.id, slot: 2, mod: 'defense' }).ok, 'Lv 4 opens slot 3'); run(A);
+  ok(S.sbAtk(A) === 1 + D.MODULES.defense.eff[0], 'Weapon Battery raises base damage x' + S.sbAtk(A));
+  ok(act({ type: 'sbModule', base: B2.id, slot: 0, mod: 'trader' }).ok, 'same module allowed on another base'); run(B2); act({ type: 'sbDemolish', base: B2.id, slot: 0 });
+  // retaliation measurable: same attackers vs base with/without battery
+  const dmg = withBattery => { const t = S.load(S.save(st)), b = S.byId(t, A.id); if (!withBattery) b.mods[2] = null; b.garrison = []; let lost = 0;
+    for (let i = 0; i < 6; i++) { const f = S.newFleet(t, 'ai1', b.x + 1, b.y, Array.from({ length: 12 }, () => S.mkShip(t.emp.ai1, 'raider'))); b.hp = 1e5; S.baseBattle(t, f, b); lost += 12 - f.ships.length; } return lost; };
+  const l0 = dmg(false), l1 = dmg(true); console.log(`  attackers lost: no battery ${l0}, battery ${l1}`); ok(l1 > l0, 'battery kills more attackers');
+  // demolish refund 50%
+  const m0 = e.res.metal, spent = A.mods[0].spent.metal; r = act({ type: 'sbDemolish', base: A.id, slot: 0 });
+  ok(r.ok && !A.mods[0] && e.res.metal - m0 === Math.round(spent * .5), 'demolish refunds 50% (' + (e.res.metal - m0) + ' metal)');
+  // jammer: enemy slowed and cannot warp retreat inside range
+  ok(act({ type: 'sbModule', base: A.id, slot: 0, mod: 'jammer' }).ok, 'Jammer Array built'); run(A);
+  st.emp.ai1.research.warp = true;
+  const en = S.newFleet(st, 'ai1', A.x + 10, A.y, [S.mkShip(st.emp.ai1, 'raider')]), far = S.newFleet(st, 'ai1', A.x + 80, A.y + 40, [S.mkShip(st.emp.ai1, 'raider')]);
+  ok(Math.abs(S.fleetSpeed(st, en) - S.fleetSpeed(st, far) * (1 - D.MODULES.jammer.eff[0])) < .01, `jammer slows enemies in range (${S.fleetSpeed(st, en)} vs ${S.fleetSpeed(st, far)})`);
+  ok(!S.canWarp(st, en) && S.canWarp(st, far), 'no Warp Retreat inside the jammer range');
+  // jump gate: both bases need a gate; cooldown per gate
+  e.bld.hq = 4; B2.lv = 1;
+  ok(act({ type: 'sbModule', base: A.id, slot: 1, mod: 'jumpgate' }).ok === false, 'slot busy with supply -> cannot add gate there');
+  act({ type: 'sbDemolish', base: A.id, slot: 1 }); ok(act({ type: 'sbModule', base: A.id, slot: 1, mod: 'jumpgate' }).ok, 'gate A'); run(A);
+  const f = S.newFleet(st, 'player', A.x + 1, A.y, [S.mkShip(e, 'raider')]);
+  r = act({ type: 'jump', fleet: f.id, to: B2.id }); ok(!r.ok && /no Jump Gate/.test(r.err), 'target needs its own gate');
+  ok(act({ type: 'sbModule', base: B2.id, slot: 0, mod: 'jumpgate' }).ok, 'gate B'); run(B2);
+  ok(act({ type: 'jump', fleet: f.id, to: B2.id }).ok && Math.hypot(S.pos(st, f).x - B2.x, S.pos(st, f).y - B2.y) < 5, 'fleet jumped instantly');
+  r = act({ type: 'jump', fleet: f.id, to: A.id }); ok(!r.ok && /recharging 120s/.test(r.err), 'gate cooldown 120s at Lv 1: ' + r.err);
+  for (let i = 0; i < 120 * S.TPS; i++) S.step(st);
+  ok(act({ type: 'jump', fleet: f.id, to: A.id }).ok, 'jump again after cooldown');
+  // old save without levels/modules
+  const old = JSON.parse(S.save(st)); for (const b of old.starbases) { delete b.lv; delete b.mods; delete b.uq; delete b.gateCd; }
+  old.emp.player.designs.colonyship.s.cost = { metal: 300, crystal: 200, gas: 100 };
+  const ld = S.load(JSON.stringify(old)); ok(ld.starbases.every(b => b.lv === 1 && b.mods.length === 3) && ld.emp.player.designs.colonyship.s.cost.metal === D.HULLS.colony.cost.metal, 'old save: Star Bases get Lv 1 + empty slots, civil designs re-costed');
+}
+// 12. AI still colonizes under the civil-ship rules and never exceeds the limit
+{
+  const a = S.newGame(61); let over = 0;
+  for (let i = 0; i < 30 * 60 * S.TPS; i++) { S.step(a); if (i % 400 === 0) for (const k of ['ai1', 'ai2', 'ai3']) if (S.civilCount(a, k, 'colony') > S.civilLimit(a.emp[k], 'colony')) over++; }
+  const cols = ['ai1', 'ai2', 'ai3'].map(k => a.planets.filter(p => p.owner === k && p.kind === 'colony').length);
+  console.log('  AI colonies after 30 min: ' + cols.join(', ') + ' · HQ ' + ['ai1', 'ai2', 'ai3'].map(k => a.emp[k].bld.hq).join(', '));
+  ok(Math.max(...cols) >= 1 && !over, 'AI founds colonies under the rules, never over the colony-ship limit');
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 process.exit(fails ? 1 : 0);

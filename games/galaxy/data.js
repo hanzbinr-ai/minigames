@@ -17,8 +17,8 @@ const HULLS = {
   cruiser:    { name: 'Cruiser',    cmd: 4, slots: 6, hp: 330,  ev: .1,  spd: 6,   size: 3, pow: 16, cost: { metal: 180, crystal: 70, gas: 30 }, time: 7, aura: true, req: 'cruiser' },
   battleship: { name: 'Battleship', cmd: 8, slots: 8, hp: 700,  ev: .04, spd: 4.5, size: 4, pow: 26, cost: { metal: 360, crystal: 140, gas: 70, energy: 30 }, time: 12, req: 'battleship' },
   carrier:    { name: 'Carrier',    cmd: 8, slots: 6, hp: 600,  ev: .04, spd: 4.5, size: 4, pow: 22, cost: { metal: 340, crystal: 160, gas: 80, energy: 40 }, time: 12, req: 'carrier', bays: true },
-  colony:     { name: 'Colony Ship', cmd: 2, slots: 0, hp: 120, ev: .1, spd: 5, size: 2, pow: 0, cost: { metal: 300, crystal: 200, gas: 100 }, time: 6, civ: 'colony' },
-  constructor:{ name: 'Construction Ship', cmd: 2, slots: 0, hp: 120, ev: .1, spd: 5, size: 2, pow: 0, cost: { metal: 400, crystal: 150, gas: 150, energy: 100 }, time: 6, civ: 'starbase' },
+  colony:     { name: 'Colony Ship', cmd: 2, slots: 0, hp: 120, ev: .1, spd: 5, size: 2, pow: 0, cost: { metal: 900, crystal: 600, gas: 300 }, time: 20, civ: 'colony' },
+  constructor:{ name: 'Construction Ship', cmd: 2, slots: 0, hp: 120, ev: .1, spd: 5, size: 2, pow: 0, cost: { metal: 600, crystal: 250, gas: 250, energy: 150 }, time: 12, civ: 'starbase' },
   // not buildable
   leviathan:  { name: 'Void Leviathan', cmd: 16, slots: 8, hp: 2600, ev: .02, spd: 3, size: 4, pow: 99, cost: {}, time: 0, npc: true },
   kraken:     { name: 'Star Kraken', cmd: 12, slots: 8, hp: 1800, ev: .08, spd: 3.5, size: 4, pow: 99, cost: {}, time: 0, npc: true },
@@ -86,6 +86,28 @@ const BREQ = {
   lab: { 10: { energy: 9 } },
   defense: { 8: { shipyard: 7 } },
 };
+// Civil ships (keyed by hull): HQ unlock, Shipyard level, and a cap on ships alive + queued by HQ level ([minHQ, max], highest first).
+const CIVIL = {
+  colony: { unlock: 5, shipyard: 3, limit: [[12, 3], [8, 2], [5, 1]] },
+  constructor: { unlock: 4, shipyard: 2, limit: [[11, 3], [7, 2], [4, 1]] },
+};
+// Star Base levels 1-5 (max = ceil(HQ / 3)), 3 module slots, modules Lv 1-3 (each <= Star Base level). Paid from the treasury.
+const SB = {
+  maxLv: 5, hqPerLv: 3, slots: [1, 2, 4], modMax: 3, refund: .5,
+  lvCost: { metal: 600, crystal: 400, gas: 200 }, lvGrowth: 1.8, lvTime: [0, 0, 30, 45, 60, 75], // cost to reach Lv L = lvCost * growth^(L-2)
+  hpPerLv: .25, turrets: lv => 2 + Math.floor((lv - 1) / 2), // core hull/armor +25% per level; defense platforms 2/2/3/3/4
+  modGrowth: 1.7, modTime: [0, 15, 25, 35], jamRange: 25, gateRange: 5, sbYardMaxSize: 2, // without a Shipyard module a Star Base trains hull size <= 2
+};
+const MODULES = {
+  research: { name: 'Research Station', icon: '🔬', cost: { crystal: 400, energy: 200 }, eff: [.05, .08, .12], txt: v => `Research ${Math.round(v * 100)}% faster (all bases stack, max 30%)` },
+  storage: { name: 'Storage Vault', icon: '📦', cost: { metal: 400, crystal: 200 }, eff: [.3, .5, .7], txt: v => `${Math.round(v * 100)}% of the depot is protected if the base falls` },
+  shipyard: { name: 'Orbital Yard', icon: '🏗', cost: { metal: 500, crystal: 300, gas: 150 }, eff: [.1, .2, .3], size: [3, 4, 4], txt: (v, l) => `Ships train ${Math.round(v * 100)}% faster here; hulls up to ${['', 'Cruiser', 'Battleship/Carrier', 'Battleship/Carrier'][l]}` },
+  defense: { name: 'Weapon Battery', icon: '🛡', cost: { metal: 600, crystal: 300, energy: 200 }, eff: [.25, .5, .8], txt: v => `4 weapon mounts: +${Math.round(v * 100)}% base damage in battles` },
+  trader: { name: 'Trade Hub', icon: '💱', cost: { metal: 300, crystal: 300, gas: 200 }, eff: [3, 6, 10], txt: v => `+${v} energy/s` },
+  supply: { name: 'Supply Relay', icon: '📡', cost: { metal: 300, gas: 300 }, eff: [10, 20, 30], txt: v => `+${v} supply range` },
+  jammer: { name: 'Jammer Array', icon: '🌀', cost: { crystal: 600, energy: 400 }, eff: [.3, .4, .5], txt: v => `Enemies within ${SB.jamRange} move ${Math.round(v * 100)}% slower and cannot Warp Retreat` },
+  jumpgate: { name: 'Jump Gate', icon: '🚪', cost: { metal: 800, crystal: 600, gas: 400, energy: 400 }, eff: [120, 90, 60], txt: v => `Your fleets jump instantly to another Jump Gate base (cooldown ${v}s per gate)` },
+};
 const RESEARCH = {
   cruiser: { name: 'Cruiser Hulls', cost: { metal: 300, crystal: 200 }, time: 10 },
   battleship: { name: 'Battleship Hulls', req: 'cruiser', cost: { metal: 700, crystal: 450, gas: 200 }, time: 16 },
@@ -112,5 +134,5 @@ const CFG = {
   warpLoss: .2, warpThreshold: .3, warpCooldown: 60, warpDamaged: 60, jamRange: 25,
   repairRate: .05, contact: 2.5, maxFleets: 4, starbaseCap: 2, raidFrac: .15, sbDrop: .5,
 };
-return { TITLE, RES, PLANET, HULLS, MODS, SIZE_MULT, TEMPLATES, NPC, BUILD, BMAX, START_BLD, BREQ, RESEARCH, FACTIONS, CFG };
+return { TITLE, RES, PLANET, HULLS, MODS, SIZE_MULT, TEMPLATES, NPC, BUILD, BMAX, START_BLD, BREQ, CIVIL, SB, MODULES, RESEARCH, FACTIONS, CFG };
 });
