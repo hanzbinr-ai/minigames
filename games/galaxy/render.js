@@ -65,7 +65,7 @@ function draw(st, ui, t, alpha) {
     if (f.order.t !== 'idle' && (mine || f.id === ui.sel)) { const [tx, ty] = toScreen(f.x1, f.y1); g.strokeStyle = col + '99'; g.setLineDash([4, 5]); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty); g.stroke(); g.setLineDash([]); }
     if (f.order.t === 'mine' && p.done) { drawMiner(st, f, x, y, u, col, f.id === ui.sel, t); continue; }
     const hull = fleetHull(st, f), size = Math.max(6, Math.min(18, (hull ? hull.size : 1) * .9 * u + 4));
-    const ang = Math.atan2(f.y1 - f.y0, f.x1 - f.x0) || -Math.PI / 2;
+    const bt = f.bat && S.battleOf(st, f), ec = bt && enemyAt(st, bt, f), ang = ec ? Math.atan2(ec.y - p.y, ec.x - p.x) : Math.atan2(f.y1 - f.y0, f.x1 - f.x0) || -Math.PI / 2; // in battle: face the enemy
     g.fillStyle = col + '33'; g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, size * 1.25, 0, 7); g.fill(); g.stroke();
     if (f.owner === 'monsters') SPR.drawMonster(g, f.ships[0].d, x, y, size, t);
     else SPR.drawShip(g, hull ? hull.hull : 'corvette', x, y, size, ang, col, f.owner === 'pirates');
@@ -73,9 +73,70 @@ function draw(st, ui, t, alpha) {
     if (f.order.t === 'mine' && Object.keys(f.cargo).length) label('⛏', x + size + 6, y - size, '#fff');
     label('' + f.ships.length, x + size + 2, y + size + 2, col, 'left');
   }
+  for (const bt of st.battles || []) drawBattle(st, bt, u, t, ui);
+  drawFx(t);
   const sel = ui.sel && S.byId(st, ui.sel);
-  if (sel && sel.id[0] !== 'f') { const p = S.objPos(st, sel), [x, y] = toScreen(p.x, p.y), r = ((sel.r || 2.5) + 2) * u; g.strokeStyle = '#fff'; g.lineWidth = 2; g.setLineDash([5, 4]); g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.setLineDash([]); }
-  if (ui.mark) { const [x, y] = toScreen(ui.mark.x, ui.mark.y); g.strokeStyle = '#ffffffcc'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 8, y); g.lineTo(x + 8, y); g.moveTo(x, y - 8); g.lineTo(x, y + 8); g.stroke(); }
+  if (sel && sel.id[0] !== 'f' && sel.id[0] !== 'b') { const p = S.objPos(st, sel), [x, y] = toScreen(p.x, p.y), r = ((sel.r || 2.5) + 2) * u; g.strokeStyle = '#fff'; g.lineWidth = 2; g.setLineDash([5, 4]); g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.setLineDash([]); }
+  // destination marker of the selected fleet (pulsing ring + cross), or the tapped point in deep space
+  const sf = sel && sel.id[0] === 'f' && sel.owner === me && !sel.bat && (sel.order.t === 'move' || sel.order.t === 'return') ? sel : null;
+  const mk = sf ? { x: sf.x1, y: sf.y1 } : ui.sel === 'space' ? ui.mark : null;
+  if (mk) { const [x, y] = toScreen(mk.x, mk.y), k = (t * 1.6) % 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke();
+    g.strokeStyle = `rgba(255,255,255,${(1 - k) * .8})`; g.beginPath(); g.arc(x, y, 6 + k * 14, 0, 7); g.stroke(); g.strokeStyle = '#4fc3f7cc'; g.beginPath(); g.arc(x, y, 9, 0, 7); g.stroke(); }
+}
+// ---------- battles: beams, flashes, floating damage, strength bars, crossed-swords badge (cheap: few beams, capped particles) ----------
+const fx = []; const seenRound = {}; const FX_MAX = 24;
+function sideObjs(st, bt, k) {
+  const out = bt[k].fleets.map(id => S.byId(st, id)).filter(f => f && f.bat === bt.id).map(f => ({ o: f, p: S.pos(st, f) }));
+  if (k === 'b' && bt.base) { const b = S.byId(st, bt.base); if (b) out.push({ o: b, p: b }); }
+  return out;
+}
+function enemyAt(st, bt, f) { const k = S.sideKey(bt, f); if (!k) return null; const L = sideObjs(st, bt, k === 'a' ? 'b' : 'a'); if (!L.length) return null; let x = 0, y = 0; for (const e of L) { x += e.p.x; y += e.p.y; } return { x: x / L.length, y: y / L.length }; }
+function sideCount(st, bt, k) {
+  let n = 0; for (const id of bt[k].fleets) { const f = S.byId(st, id); if (f && f.bat === bt.id) n += f.ships.length; }
+  if (k === 'b' && bt.base) { const b = S.byId(st, bt.base); if (b) n += (b.id[0] === 's' && b.hp > 0 ? 1 : 0) + bt.turrets.length + b.garrison.filter(u => !S.stat(st, b.owner, u.d).civ).length; }
+  return n;
+}
+const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+function battleBadge(st, bt) { const [x, y] = toScreen(bt.x, bt.y); return [x, y - Math.max(44, 5.5 * unit())]; }
+function drawBattle(st, bt, u, t, ui) {
+  const [cx, cy] = toScreen(bt.x, bt.y); if (!onScreen(cx, cy, 120)) return;
+  const A = sideObjs(st, bt, 'a'), B = sideObjs(st, bt, 'b'), ca = st.emp[bt.a.owner].color, cb = st.emp[bt.b.owner].color;
+  // beams: up to 3 per side, re-picked ~6x per second
+  if (A.length && B.length) for (let i = 0; i < 6; i++) {
+    const ph = Math.floor(t * 6 + i * .37), side = i % 2, from = side ? B : A, to = side ? A : B, s = from[(ph * 7 + i) % from.length], d = to[(ph * 13 + i * 3) % to.length];
+    const [x1, y1] = toScreen(s.p.x, s.p.y), j = ((ph * 9301 + i * 49297) % 233280) / 233280, [x2, y2] = toScreen(d.p.x + (j - .5) * 1.6, d.p.y + (j * 7 % 1 - .5) * 1.6);
+    const life = (t * 6 + i * .37) % 1; if (life > .55) continue;
+    g.globalAlpha = (.9 - life) * .35; g.strokeStyle = side ? cb : ca; g.lineWidth = 6; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); // glow
+    g.globalAlpha = .95 - life; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(x2, y2, 2.5 + (1 - life) * 3, 0, 7); g.fill(); g.globalAlpha = 1;
+  }
+  // floating damage numbers when a new exchange lands
+  if (bt.last && seenRound[bt.id] !== bt.last.t) {
+    seenRound[bt.id] = bt.last.t;
+    [[0, B, cb], [1, A, ca]].forEach(([i, targets, col]) => { const d = bt.last.dmg[i]; if (!d || !targets.length) return; const e = targets[(bt.r + i) % targets.length];
+      fx.push({ x: e.p.x, y: e.p.y, txt: '-' + Math.round(d), col: i ? '#ff8a80' : '#ffe082', born: t, k: bt.last.kills[i] }); });
+    while (fx.length > FX_MAX) fx.shift();
+  }
+  // strength bars + crossed swords badge above the battle
+  const [bx, by] = battleBadge(st, bt), w = 76;
+  [['a', ca, -1], ['b', cb, 1]].forEach(([k, col, sgn]) => {
+    const n0 = sum(bt[k].before) || 1, n = sideCount(st, bt, k), x = bx + sgn * 14 + (sgn < 0 ? -w : 0), y = by - 5;
+    g.fillStyle = '#000b'; g.fillRect(x - 1, y - 1, w + 2, 10); g.fillStyle = col + '55'; g.fillRect(x, y, w, 8);
+    g.fillStyle = col; const fw = w * Math.max(0, Math.min(1, n / n0)); g.fillRect(sgn < 0 ? x + w - fw : x, y, fw, 8);
+    label(n0 + ' → ' + n, x + w / 2, y - 4, '#fff');
+  });
+  g.fillStyle = '#1b0d12ee'; g.strokeStyle = '#ff5252'; g.lineWidth = 2; g.beginPath(); g.arc(bx, by, 12 + (ui.sel === bt.id ? 2 + Math.sin(t * 6) : 0), 0, 7); g.fill(); g.stroke();
+  g.font = '13px system-ui'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('⚔', bx, by + 5);
+  label(Math.floor(bt.r * S.D.CFG.battleTick) + 's', bx, by + 26, '#ffcdd2');
+}
+function drawFx(t) {
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const p = fx[i], a = (t - p.born) / 1.3; if (a >= 1 || a < 0) { fx.splice(i, 1); continue; }
+    const [x, y] = toScreen(p.x, p.y); g.globalAlpha = 1 - a * a; g.font = '700 12px system-ui,sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000c';
+    const ty = y - 14 - a * 26; g.strokeText(p.txt, x, ty); g.fillStyle = p.col; g.fillText(p.txt, x, ty);
+    if (p.k) { g.strokeText('💥' + p.k, x + 22, ty + 2); g.fillText('💥' + p.k, x + 22, ty + 2); }
+    g.globalAlpha = 1;
+  }
 }
 // RoK-style gatherer: the fleet sits inside the field; the field gets the owner's ring, a hold-progress arc and a flag badge
 function drawMiner(st, f, x, y, u, col, sel, t) {
@@ -89,11 +150,15 @@ function drawMiner(st, f, x, y, u, col, sel, t) {
 }
 function label(txt, x, y, col, align) { g.font = '600 11px system-ui,sans-serif'; g.textAlign = align || 'center'; g.lineWidth = 3; g.strokeStyle = '#000a'; g.strokeText(txt, x, y); g.fillStyle = col; g.fillText(txt, x, y); }
 // hit test in world units with a finger-sized tolerance
-function pick(st, sx, sy) {
-  const [wx, wy] = toWorld(sx, sy), tol = 22 / unit(); let best = null, bd = 1e9;
+// opts.touch: finger (min ~44 px target), opts.fleetSel: a fleet is selected, so leave the space around planets tappable for moves
+function pick(st, sx, sy, opts) {
+  opts = opts || {};
+  const [wx, wy] = toWorld(sx, sy), px = opts.touch === false ? 16 : 26; let tol = px / unit(), best = null, bd = 1e9;
+  for (const bt of st.battles || []) { const [bx, by] = battleBadge(st, bt); if (Math.hypot(bx - sx, by - sy) < 20) return { obj: bt, wx, wy }; }
   const test = (o, x, y, r) => { const d = Math.hypot(x - wx, y - wy) - (r || 0); if (d < tol && d < bd) { bd = d; best = o; } };
   for (const f of st.fleets) { const p = S.pos(st, f); test(f, p.x, p.y, 0); }
   if (best) return { obj: best, wx, wy };
+  if (opts.fleetSel) tol = 8 / unit();
   for (const p of st.planets) test(p, p.x, p.y, p.r);
   for (const s of st.starbases) test(s, s.x, s.y, 2.5);
   for (const a of st.asteroids) if (a.amount > 0) test(a, a.x, a.y, 1.5);

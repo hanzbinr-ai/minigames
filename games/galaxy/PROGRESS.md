@@ -12,6 +12,13 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - HUD: compact chips (1.5k, +4) on one row with nowrap. Checked at 412 px and wider.
 - Test: `/workspace/tmp/galaxy/surface-shots.js` (412×915@2.75, 915×412, 1280×800): HUD one row, tap building, upgrade, scaffold, stages, colony; screenshots in `/workspace/minigames/shots/galaxy-surface-*.png`.
 
+## RoK-style battles + fleet controls (2026-11-29, unpushed)
+- Battles are ongoing objects (`st.battles`): one exchange of fire every 1 s, 0.6× damage, focus fire, damage ∝ strength^0.7. Even fights last ~17–34 s, 2:1 ~10 s, 4:1 ~6 s. Fleets lock in place, can join (Reinforce / attack anything in it), leave (Retreat or any move = parting volley; Warp = no volley, 20% loss) and auto-warp at 30%. Passive flees, the AI pulls out when clearly losing. Bases fight per exchange (core + platforms + garrison, Weapon Battery per exchange). Reports: before/after including joiners and leavers, duration, 5-second rows with notes.
+- Render: fleets face each other, beams + flashes, floating damage / kill numbers (capped), strength bars "9 → 6", ⚔ badge. Battle card with live bars, Retreat/Warp, Reinforce list (my free fleets within 90, ETA).
+- Controls: tap fleet = select / tap again = deselect; with a fleet selected tap space = move (marker + path + toast), enemy fleet = attack now, enemy base = card with big Attack, own base = return there, asteroid = mine, battle badge = reinforce. Right-click / long-press = order. 26 px finger targets, fleets beat planets, planets shrink to disc + 8 px while a fleet is selected. Hint bar while a fleet is selected. Empire move orders are no longer hijacked by Aggressive auto-chase.
+- `return` takes an optional target base. New actions: `join`, `retreat`. Old saves get `battles: []` and stray `f.bat` locks are cleared.
+- Tests: test-sim section 13 (gradual losses, 15–40 s even fights, power decides, retreat saves survivors, move = retreat, Passive flees, reinforcements join and are reported, base retaliation per exchange + battery, 15-min game has no stalls, locked fleets don't drift, mid-battle save/load, pre-battle saves). Puppeteer `/workspace/tmp/galaxy/battle.js`: select, tap space moves, right-click / long-press moves, tap enemy attacks, mid-battle card + screenshots, report at the end. Sim cost ~0.015 ms/step over a 15-min game. SW mg-v51-galaxy-022.
+
 ## Warp Jammer research removed (2026-11-29, unpushed)
 - The Jammer Array Star Base module replaces it.
 - Removed from `D.RESEARCH`, the AI research order, `canWarp`, new Star Bases, and UI text.
@@ -61,7 +68,7 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - Federations or alliances, rallies, shared Star Base defense.
 - Carrier/fighter tuning. Corvette swarms are strong; watch the meta.
 - Real cargo convoys to Star Bases (deposit is instant right now).
-- Battle animation or replay of the report, sound, tutorial.
+- Replay of a finished battle report, sound, tutorial. AI reinforcing its own battles.
 - Use more of Broz's art (stars, extra planet looks, pirate base, crystal swarm, throne-station placement).
 
 ## Known issues / gaps
@@ -69,6 +76,7 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - No offline progress: the sim only runs while the tab is open.
 - The AI rarely attacks the player early (it waits about 4 minutes and only targets weak colonies), and it never uses custom designs or Star Bases.
 - Repairs only happen for ships garrisoned at home or a Star Base (free). Colonies don't repair.
-- Fleets that win sit idle where the battle happened. Aggressive fleets can chain-engage roaming pirates.
+- Fleets that win sit idle where the battle happened (unless they were on a move order before). Aggressive idle fleets can chain-engage roaming pirates.
+- A third empire arriving at a battle waits on top of it until it ends (no three-way battles). Multi-select of fleets is not done.
 - Saves hold the last 40 battle reports (about 90–150 KB in localStorage).
 - Missing optional art makes the alias loader request files that 404 (harmless, shows in the network log).

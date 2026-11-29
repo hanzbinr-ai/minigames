@@ -132,6 +132,8 @@ const CFG = {
   supplyPlanet: 30, supplyBase: 35, supplyDebuff: .8, damagedDebuff: .75,
   warpLoss: .2, warpThreshold: .3, warpCooldown: 60, warpDamaged: 60,
   repairRate: .05, contact: 2.5, maxFleets: 4, starbaseCap: 2, raidFrac: .15, sbDrop: .5,
+  // ongoing battles: one exchange every battleTick s at battleDmg x weapon damage; parting volley on retreat; AI pulls out below aiRetreat x enemy strength
+  battleTick: 1, battleDmg: .6, battleRef: 10, battleExp: .3, battleMaxRounds: 120, battleGap: 6, partingHit: 1, retreatSafe: 15, aiRetreat: .35,
 };
 return { TITLE, RES, PLANET, HULLS, MODS, SIZE_MULT, TEMPLATES, NPC, BUILD, BMAX, START_BLD, BREQ, CIVIL, SB, MODULES, RESEARCH, FACTIONS, CFG };
 });

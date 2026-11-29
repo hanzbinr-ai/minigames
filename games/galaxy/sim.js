@@ -24,7 +24,7 @@ const log = (st, who, msg, ref) => { st.log.push({ t: st.tick, who, msg, ref });
 // ---------- setup ----------
 function newGame(seed) {
   seed = (seed >>> 0) || 1;
-  const st = { v: 1, seed, rng: seed, tick: 0, nextId: 1, planets: [], asteroids: [], starbases: [], fleets: [], emp: {}, reports: [], log: [],
+  const st = { v: 1, seed, rng: seed, tick: 0, nextId: 1, planets: [], asteroids: [], starbases: [], fleets: [], battles: [], emp: {}, reports: [], log: [],
     hazards: [{ id: 'h1', type: 'blackhole', x: 100, y: 100, r: 7 }] }; // black hole: scenery for now
   const homes = { player: [35, 165], ai1: [165, 165], ai2: [165, 35], ai3: [35, 35] };
   for (const fa of D.FACTIONS) {
@@ -80,7 +80,7 @@ const hostile = (a, b) => a !== b;
 function bases(st, owner) { return st.planets.filter(p => p.owner === owner).concat(st.starbases.filter(s => s.owner === owner)); }
 function byId(st, id) {
   if (!id) return null;
-  const k = id[0], arr = k === 'p' ? st.planets : k === 'f' ? st.fleets : k === 's' ? st.starbases : k === 'a' ? st.asteroids : null;
+  const k = id[0], arr = k === 'p' ? st.planets : k === 'f' ? st.fleets : k === 's' ? st.starbases : k === 'a' ? st.asteroids : k === 'b' ? st.battles : null;
   return arr ? arr.find(o => o.id === id) || null : null;
 }
 function pos(st, f, t) {
@@ -213,7 +213,22 @@ function act(st, owner, a) {
   const e = st.emp[owner]; if (!e) return err('No empire');
   const F = a.fleet ? byId(st, a.fleet) : null;
   if (a.fleet && (!F || F.owner !== owner)) return err('Not your fleet');
+  if (F && F.bat && ['move', 'return', 'mine', 'attack', 'chase', 'jump', 'join'].includes(a.type)) {
+    const bt = battleOf(st, F), T = a.target && byId(st, a.target), k = bt && sideKey(bt, F);
+    if (bt && ((T && k && sideKey(bt, T) === foe(k)) || (a.type === 'join' && a.battle === bt.id))) return ok({ already: true }); // already fighting it
+    if (a.type === 'jump') return err('In battle: retreat first');
+    leaveBattle(st, F, true); if (!st.fleets.includes(F)) return ok({ destroyed: true }); // pulling out mid-battle takes a parting volley
+  }
   switch (a.type) {
+    case 'retreat': { if (!F) return err('No fleet'); if (!F.bat) return err('Not in a battle');
+      leaveBattle(st, F, true); if (st.fleets.includes(F)) goHome(st, F); return ok(); }
+    case 'join': { // reinforce: send a fleet into a battle on my side
+      if (!F) return err('No fleet'); if (civil(st, F)) return err('Civilian ships cannot fight');
+      const bt = st.battles.find(b => b.id === a.battle); if (!bt) return err('That battle is over');
+      const k = bt.a.owner === owner ? 'a' : bt.b.owner === owner ? 'b' : null; if (!k) return err('Not your battle');
+      const T = byId(st, bt[foe(k)].fleets[0]) || (k === 'a' && bt.base && byId(st, bt.base)); if (!T) return err('No enemy left');
+      const p = objPos(st, T); setOrder(st, F, { t: T.id[0] === 'f' ? 'chase' : 'attack', target: T.id }, p.x, p.y); return ok();
+    }
     case 'upgrade': {
       const b = a.b; if (!D.BUILD[b]) return err('Unknown building');
       if (e.bq) return err('Builders busy');
@@ -294,7 +309,7 @@ function act(st, owner, a) {
     }
     case 'move': if (!F) return err('No fleet'); setOrder(st, F, { t: 'move' }, clampX(a.x), clampX(a.y)); return ok();
     case 'stop': if (!F) return err('No fleet'); setOrder(st, F, { t: 'idle' }); return ok();
-    case 'return': { if (!F) return err('No fleet'); const p = pos(st, F), b = nearestBase(st, owner, p.x, p.y); if (!b) return err('No base');
+    case 'return': { if (!F) return err('No fleet'); const p = pos(st, F), to = a.target && byId(st, a.target), b = to && to.owner === owner && (to.id[0] === 'p' || to.id[0] === 's') ? to : nearestBase(st, owner, p.x, p.y); if (!b) return err('No base');
       setOrder(st, F, { t: 'return', target: b.id }, b.x, b.y); return ok(); }
     case 'attack': case 'chase': {
       if (!F) return err('No fleet'); const T = byId(st, a.target); if (!T || T.owner === owner || !T.owner) return err('Invalid target');
@@ -365,12 +380,13 @@ function step(st) {
   }
   if (t % TPS === 0) repairGarrisons(st);
   for (const f of st.fleets.slice()) if (st.fleets.includes(f)) fleetTick(st, f);
+  for (const bt of st.battles.slice()) if (t >= bt.next && st.battles.includes(bt)) battleRound(st, bt);
   if (t % sec(1) === 0) npcTick(st);
   for (const id of ['ai1', 'ai2', 'ai3']) { const e = st.emp[id]; if (e.home && t >= e.ai.next) { e.ai.next = t + sec(6); AI.think(st, e, API); } }
 }
 function baseName(st, b) { return b.id[0] === 's' ? 'Star Base' : b.kind === 'home' ? 'home planet' : 'colony'; }
 function repairGarrisons(st) {
-  for (const b of st.planets.concat(st.starbases)) if (b.owner && b.kind !== 'colony') for (const u of b.garrison) {
+  for (const b of st.planets.concat(st.starbases)) if (b.owner && b.kind !== 'colony' && !baseBattleAt(st, b)) for (const u of b.garrison) {
     const s = stat(st, b.owner, u.d); u.hp = Math.min(s.hp, u.hp + s.hp * C.repairRate); u.ar = Math.min(s.armor, u.ar + s.armor * C.repairRate);
   }
 }
@@ -382,13 +398,14 @@ function fleetTick(st, f) {
   if (sup !== f.supply) f.supply = sup;
   const v = fleetSpeed(st, f); if (Math.abs(v - f.spd) > 1e-6) reanchor(st, f, f.x1, f.y1);
   const o = f.order;
+  if (f.bat) { if (battleOf(st, f)) return; f.bat = null; resume(st, f); return; } // locked in a battle: battleRound() drives it
   if (o.t === 'chase' || o.t === 'attack') {
     const T = byId(st, o.target);
     if (!T || T.owner === f.owner || !T.owner) { setOrder(st, f, { t: 'idle' }); return; }
     const tp = objPos(st, T);
     if (o.t === 'chase' && t % 2 === 0) reanchor(st, f, tp.x, tp.y);
     if (Math.hypot(tp.x - p.x, tp.y - p.y) <= C.contact + (T.r || 0)) {
-      if (T.id[0] === 'f') fleetBattle(st, f, T); else baseBattle(st, f, T);
+      if (!civil(st, f)) engage(st, f, T);
     }
     return;
   }
@@ -408,7 +425,8 @@ function fleetTick(st, f) {
   // stances
   if (t % 2 || f.noEngage > t || civil(st, f)) return;
   const sens = fleetSensor(st, f);
-  if (f.stance === 'aggressive' && (o.t === 'idle' || o.t === 'move' || (o.t === 'return' && !isEmpire(f.owner)))) {
+  // empires' move orders are honored (no diverting mid-march); NPC wanderers still pounce
+  if (f.stance === 'aggressive' && (o.t === 'idle' || (!isEmpire(f.owner) && (o.t === 'move' || o.t === 'return')))) {
     let best = null, bd = sens;
     for (const g of st.fleets) {
       if (g === f || !hostile(g.owner, f.owner) || g.noEngage > t) continue;
@@ -454,37 +472,177 @@ function arrive(st, f) {
 }
 function removeFleet(st, f) { const i = st.fleets.indexOf(f); if (i >= 0) st.fleets.splice(i, 1); }
 
-// ---------- combat ----------
-function sideOf(st, label, owner, entries, atk, warpAt) {
-  return { name: label, owner, atk, warpAt, ships: entries.map(x => ({ st: stat(st, owner, x.d), hp: x.hp, ar: x.ar, ref: x })) };
-}
+// ---------- combat: ongoing RoK-style battles ----------
+// Contact locks the fleets (and maybe one base) into a battle in st.battles. Every C.battleTick seconds one exchange of fire runs
+// at C.battleDmg damage with focus fire, so ships die one at a time over ~15-40 s. Fleets of either side's owner can join
+// (reinforce), leave (retreat: the enemy gets a parting volley) or warp out. A third empire waits until the battle is over.
 function counts(st, owner, ships) { const c = {}; for (const u of ships) { const n = stat(st, owner, u.d).name; c[n] = (c[n] || 0) + 1; } return c; }
-function writeBack(side) { for (const u of side.ships) { u.ref.hp = Math.max(0, u.hp); u.ref.ar = Math.max(0, u.ar); } }
+const addCounts = (to, c) => { for (const k in c) to[k] = (to[k] || 0) + c[k]; };
 function label(st, owner, thing) { return st.emp[owner].name + (thing ? ' · ' + thing : ''); }
-function report(st, A, B, res, where, outcome, aBefore, bBefore) {
-  const r = { id: nid(st, 'r'), tick: st.tick, x: +where.x.toFixed(1), y: +where.y.toFixed(1), a: { owner: A.owner, name: A.name, before: aBefore, after: counts(st, A.owner, A.ships.filter(u => u.hp > 0).map(u => u.ref)), lost: res.lostA },
-    b: { owner: B.owner, name: B.name, before: bBefore, after: counts(st, B.owner, B.ships.filter(u => u.hp > 0).map(u => u.ref)), lost: res.lostB }, winner: res.winner, rounds: res.rounds, outcome, formation: res.formation };
+const battleOf = (st, o) => (o && o.bat && st.battles.find(b => b.id === o.bat)) || null;
+const baseBattleAt = (st, b) => st.battles.find(x => x.base === b.id) || null;
+const sideKey = (bt, o) => o.id[0] === 'f' ? (bt.a.fleets.includes(o.id) ? 'a' : bt.b.fleets.includes(o.id) ? 'b' : null) : bt.base === o.id ? 'b' : null;
+const foe = k => k === 'a' ? 'b' : 'a';
+function bnote(bt, msg) { const ph = bt.rounds[bt.rounds.length - 1]; if (ph) ph.note = (ph.note ? ph.note + ' · ' : '') + msg; else bt.pre = (bt.pre ? bt.pre + ' · ' : '') + msg; }
+function fleetsOf(st, bt, k) { return bt[k].fleets.map(id => byId(st, id)).filter(f => f && f.bat === bt.id && f.ships.length); }
+// base defenders: Star Base core (hull lives on the base), defense platforms (kept on the battle), warships in the garrison
+function baseDefs(st, bt, b) {
+  const list = [];
+  if (b.id[0] === 's' && b.hp > 0) list.push({ st: stat(st, b.owner, 'sbcore'), hp: b.hp, ar: b.ar, sh: b.sh, ref: b, atk: sbAtk(b) });
+  for (const t of bt.turrets) if (t.hp > 0) list.push({ st: stat(st, b.owner, 'turret'), hp: t.hp, ar: t.ar, sh: t.sh, ref: t, atk: sbAtk(b) });
+  for (const u of b.garrison) if (!stat(st, b.owner, u.d).civ) list.push({ st: stat(st, b.owner, u.d), hp: u.hp, ar: u.ar, sh: u.sh, ref: u, atk: sbAtk(b) });
+  return list;
+}
+const wrapFleet = (st, f) => f.ships.map(u => ({ st: stat(st, f.owner, u.d), hp: u.hp, ar: u.ar, sh: u.sh, ref: u, atk: fleetAtk(st, f) }));
+function sideShips(st, bt, k) {
+  let list = []; for (const f of fleetsOf(st, bt, k)) list = list.concat(wrapFleet(st, f));
+  const b = k === 'b' && bt.base && byId(st, bt.base); if (b && b.owner === bt.b.owner) list = list.concat(baseDefs(st, bt, b));
+  return { name: bt[k].name, owner: bt[k].owner, ships: list };
+}
+const writeBack = side => { for (const u of side.ships) { u.ref.hp = Math.max(0, u.hp); u.ref.ar = Math.max(0, u.ar); u.ref.sh = u.sh; } };
+const sidePower = side => BT.strength(side.ships);
+function joinSide(st, bt, k, f) {
+  const p = pos(st, f); f.dest = { x: f.x1, y: f.y1 }; f.x0 = f.x1 = p.x; f.y0 = f.y1 = p.y; f.t0 = st.tick; // locked in place while fighting
+  f.bat = bt.id; f.p0 = power(st, f.owner, f.ships); if (!bt[k].fleets.includes(f.id)) bt[k].fleets.push(f.id);
+  addCounts(bt[k].before, counts(st, f.owner, f.ships)); bt[k].s0 += f.p0;
+  if (bt.r) bnote(bt, (f.name || 'Fleet') + ' joined');
+}
+function engage(st, f, T) {
+  if (f.bat) return null;
+  let bt = T.id[0] === 'f' ? battleOf(st, T) : baseBattleAt(st, T);
+  if (bt) { const k = sideKey(bt, T); if (k && bt[foe(k)].owner === f.owner) joinSide(st, bt, foe(k), f); return bt; } // else a third empire waits its turn
+  if (T.id[0] === 'f' && T.bat) return null;
+  const p = pos(st, f), tp = objPos(st, T), d = Math.hypot(p.x - tp.x, p.y - tp.y) || 1, gap = C.battleGap + (T.r || 0);
+  if (d < gap) { const nx = tp.x + (p.x - tp.x) / d * gap, ny = tp.y + (p.y - tp.y) / d * gap; f.x0 = f.x1 = clampX(nx); f.y0 = f.y1 = clampX(ny); f.t0 = st.tick; }
+  const fp = pos(st, f);
+  bt = { id: nid(st, 'b'), x: +((fp.x + tp.x) / 2).toFixed(2), y: +((fp.y + tp.y) / 2).toFixed(2), t0: st.tick, next: st.tick + sec(C.battleTick), r: 0, base: null, turrets: [],
+    a: { owner: f.owner, name: label(st, f.owner, f.name), fleets: [], before: {}, out: {}, s0: 0, pOut: 0 },
+    b: { owner: T.owner, name: '', fleets: [], before: {}, out: {}, s0: 0, pOut: 0 }, rounds: [], last: null };
+  st.battles.push(bt);
+  joinSide(st, bt, 'a', f);
+  if (T.id[0] === 'f') { bt.b.name = label(st, T.owner, T.name); joinSide(st, bt, 'b', T); }
+  else {
+    const e = st.emp[T.owner], tur = stat(st, T.owner, 'turret'), n = T.kind === 'home' ? e.bld.defense : T.kind === 'colony' ? 1 : D.SB.turrets(sbLv(T));
+    bt.base = T.id; bt.b.name = label(st, T.owner, baseName(st, T)); bt.x = T.x; bt.y = T.y;
+    for (let i = 0; i < n; i++) bt.turrets.push({ d: 'turret', hp: tur.hp, ar: tur.armor });
+    const defs = baseDefs(st, bt, T); addCounts(bt.b.before, counts(st, T.owner, defs.map(u => u.ref.d ? u.ref : { d: 'sbcore' }))); bt.b.s0 += BT.strength(defs);
+  }
+  if (f.owner === 'player' || T.owner === 'player') log(st, 'player', '⚔ Battle: ' + bt.a.name + ' vs ' + bt.b.name, bt.id);
+  return bt;
+}
+// leave a battle alive; parting = the enemy side gets one free volley at this fleet first
+function leaveBattle(st, f, parting) {
+  const bt = battleOf(st, f); f.bat = null; if (!bt) return;
+  const k = sideKey(bt, f); if (!k) return;
+  if (parting && f.ships.length) {
+    const me = { name: f.name, owner: f.owner, ships: wrapFleet(st, f) }, en = sideShips(st, bt, foe(k));
+    BT.prep(me); BT.prep(en); BT.round(R(st), me, en, Math.max(3, bt.r), { k: C.battleDmg * C.partingHit, focus: true, only: 1 });
+    writeBack(me); f.ships = f.ships.filter(u => u.hp > 0);
+  }
+  bt[k].fleets.splice(bt[k].fleets.indexOf(f.id), 1);
+  addCounts(bt[k].out, counts(st, f.owner, f.ships)); bt[k].pOut += power(st, f.owner, f.ships);
+  if (!parting) bt[k].warped = true;
+  bnote(bt, (f.name || 'Fleet') + (parting ? ' retreated' : ' warped out'));
+  f.noEngage = st.tick + sec(C.retreatSafe); // stance hunters leave a retreating fleet alone for a while
+  if (!f.ships.length) removeFleet(st, f);
+}
+function battleRound(st, bt) {
+  bt.next = st.tick + sec(C.battleTick);
+  for (const k of ['a', 'b']) bt[k].fleets = bt[k].fleets.filter(id => { const f = byId(st, id); return f && f.bat === bt.id; });
+  const base = bt.base && byId(st, bt.base);
+  if (bt.base && (!base || base.owner !== bt.b.owner)) bt.base = null;
+  const A = sideShips(st, bt, 'a'), B = sideShips(st, bt, 'b');
+  if (!A.ships.length || !B.ships.length || bt.r >= C.battleMaxRounds) return endBattle(st, bt);
+  bt.r++;
+  BT.prep(A); BT.prep(B);
+  const L = BT.round(R(st), A, B, bt.r, { k: C.battleDmg, focus: true, mul: [sqMul(A), sqMul(B)] });
+  writeBack(A); writeBack(B);
+  // phases of 5 exchanges keep the report short
+  const pi = Math.floor((bt.r - 1) / 5);
+  let ph = bt.rounds[pi];
+  if (!ph) { ph = bt.rounds[pi] = { r: pi * 5 * C.battleTick + '–' + (pi + 1) * 5 * C.battleTick + 's', sides: [0, 1].map(() => ({ shots: 0, hits: 0, intercepted: 0, dmg: { shield: 0, armor: 0, hull: 0 }, kills: [] })) }; if (bt.pre) { ph.note = bt.pre; bt.pre = null; } }
+  L.sides.forEach((s, i) => { const P = ph.sides[i]; P.shots += s.shots; P.hits += s.hits; P.intercepted += s.intercepted; for (const q in s.dmg) P.dmg[q] += s.dmg[q]; P.kills.push(...s.kills); });
+  ph.left = L.left; ph.formation = [A.formation, B.formation];
+  bt.last = { t: st.tick, dmg: L.sides.map(s => s.dmg.shield + s.dmg.armor + s.dmg.hull), kills: L.sides.map(s => s.kills.length), hits: L.sides.map(s => s.hits) };
+  // casualties
+  for (const k of ['a', 'b']) for (const f of bt[k].fleets.map(id => byId(st, id))) {
+    f.ships = f.ships.filter(u => u.hp > 0);
+    if (!f.ships.length) { const w = fleetsOf(st, bt, foe(k))[0]; if (w) loot(st, w, f); bnote(bt, (f.name || 'Fleet') + ' destroyed'); removeFleet(st, f); }
+  }
+  if (base) { base.garrison = base.garrison.filter(u => u.hp > 0 || stat(st, base.owner, u.d).civ); bt.turrets = bt.turrets.filter(t => t.hp > 0); }
+  // decisions: auto-warp, passive flees, AI retreats when clearly losing
+  const pw = { a: sidePower(sideShips(st, bt, 'a')), b: sidePower(sideShips(st, bt, 'b')) };
+  for (const k of ['a', 'b']) for (const f of fleetsOf(st, bt, k)) {
+    const left = f.p0 ? power(st, f.owner, f.ships) / f.p0 : 1;
+    if (f.autoWarp && canWarp(st, f) && left <= C.warpThreshold) { warp(st, f, 'auto'); continue; }
+    if (f.stance === 'passive' || civil(st, f)) { leaveBattle(st, f, true); if (st.fleets.includes(f)) goHome(st, f); continue; }
+    if (f.owner !== 'player' && f.owner !== 'monsters' && left < .6 && pw[k] < pw[foe(k)] * C.aiRetreat) { leaveBattle(st, f, true); if (st.fleets.includes(f)) { if (isEmpire(f.owner)) goHome(st, f); else fleeFrom(st, f, bt); } }
+  }
+  const A2 = sideShips(st, bt, 'a'), B2 = sideShips(st, bt, 'b');
+  if (!A2.ships.length || !B2.ships.length) return endBattle(st, bt);
+  return null;
+}
+// RoK-like square-root law: a side's damage grows with sqrt(strength), not linearly, so big stacks win but not instantly
+// and the last few ships still bite (no endless tail)
+const sqMul = side => Math.pow(C.battleRef / Math.max(1, BT.strength(side.ships)), C.battleExp);
+function fleeFrom(st, f, bt) { const p = pos(st, f), d = Math.hypot(p.x - bt.x, p.y - bt.y) || 1; setOrder(st, f, { t: 'move' }, clampX(p.x + (p.x - bt.x) / d * 30), clampX(p.y + (p.y - bt.y) / d * 30)); }
+function endBattle(st, bt) {
+  st.battles.splice(st.battles.indexOf(bt), 1);
+  const FA = fleetsOf(st, bt, 'a'), FB = fleetsOf(st, bt, 'b'), A = sideShips(st, bt, 'a'), B = sideShips(st, bt, 'b');
+  for (const f of FA.concat(FB)) { f.bat = null; f.p0 = 0; }
+  const b = bt.base && byId(st, bt.base);
+  if (b && b.id[0] === 's') b.sh = undefined;
+  const lost = k => { const S0 = bt[k].s0; return S0 ? Math.max(0, 1 - (sidePower(k === 'a' ? A : B) + bt[k].pOut) / S0) : 1; };
+  const lostA = +lost('a').toFixed(3), lostB = +lost('b').toFixed(3);
+  const aAlive = A.ships.length > 0, bAlive = B.ships.length > 0;
+  const winner = aAlive && !bAlive ? 'A' : !aAlive ? 'B' : lostA > lostB ? 'B' : lostA < lostB ? 'A' : 'B';
+  const an = st.emp[bt.a.owner].name, bn = st.emp[bt.b.owner].name, W = winner === 'A' ? FA : FB, Lz = winner === 'A' ? FB : FA;
+  let outcome;
+  if (bt.base) {
+    const bo = st.emp[bt.b.owner].name;
+    if (winner === 'A' && b && FA.length) {
+      const f = FA[0];
+      if (b.id[0] === 's') {
+        for (const r of D.RES) f.cargo[r] = (f.cargo[r] || 0) + Math.floor(b.store[r] * C.sbDrop * (1 - modEff(b, 'storage')));
+        st.starbases.splice(st.starbases.indexOf(b), 1); outcome = an + ' destroyed a ' + bo + ' Star Base';
+      } else if (b.kind === 'colony' && isEmpire(f.owner)) { b.owner = f.owner; b.garrison = []; outcome = an + ' captured a ' + bo + ' colony'; }
+      else {
+        const cap = FA.reduce((a, g) => a + cmdOf(st, g.owner, g.ships), 0) * 60, e = st.emp[bt.b.owner];
+        for (const r of D.RES) { const k = Math.min(Math.floor(e.res[r] * C.raidFrac), cap / 4); e.res[r] -= k; f.cargo[r] = (f.cargo[r] || 0) + k; }
+        outcome = an + ' raided the ' + bo + ' ' + baseName(st, b);
+      }
+      for (const g of FA) { g.noEngage = st.tick + sec(3); if (isEmpire(g.owner)) goHome(st, g); else setOrder(st, g, { t: 'idle' }); }
+    } else {
+      outcome = bo + ' ' + (b ? baseName(st, b) : 'base') + ' held against ' + an;
+      for (const g of FA) { g.noEngage = st.tick + sec(10); if (isEmpire(g.owner)) goHome(st, g); else setOrder(st, g, { t: 'idle' }); }
+      for (const g of FB) resume(st, g);
+    }
+  } else {
+    outcome = (winner === 'A' ? an : bn) + ' won';
+    if (!Lz.length) outcome += ', ' + (winner === 'A' ? bn : an) + (bt[winner === 'A' ? 'b' : 'a'].pOut ? (bt[winner === 'A' ? 'b' : 'a'].warped ? ' warped out' : ' retreated') : ' fleet destroyed');
+    else { outcome += ', ' + (winner === 'A' ? bn : an) + ' retreated'; for (const g of Lz) { g.noEngage = st.tick + sec(10); if (isEmpire(g.owner)) goHome(st, g); else fleeFrom(st, g, bt); } }
+    for (const g of W) { g.noEngage = st.tick + sec(2); resume(st, g); }
+  }
+  const after = (k, S) => { const c = {}; addCounts(c, bt[k].out); addCounts(c, counts(st, S.owner, S.ships.map(u => u.ref.d ? u.ref : { d: 'sbcore' }))); return c; };
+  const r = { id: nid(st, 'r'), tick: st.tick, t0: bt.t0, dur: bt.r * C.battleTick, x: +bt.x.toFixed(1), y: +bt.y.toFixed(1),
+    a: { owner: bt.a.owner, name: bt.a.name, before: bt.a.before, after: after('a', A), lost: lostA },
+    b: { owner: bt.b.owner, name: bt.b.name, before: bt.b.before, after: after('b', B), lost: lostB },
+    winner, rounds: bt.rounds, outcome, formation: bt.rounds.length ? bt.rounds[bt.rounds.length - 1].formation : [false, false] };
   st.reports.push(r); if (st.reports.length > 40) st.reports.shift();
-  if (A.owner === 'player' || B.owner === 'player') log(st, 'player', 'Battle: ' + outcome, r.id);
+  if (bt.a.owner === 'player' || bt.b.owner === 'player') log(st, 'player', 'Battle: ' + outcome, r.id);
+  bt.report = r.id;
   return r;
 }
-function fleetBattle(st, f, g) {
-  const pf = pos(st, f);
-  const A = sideOf(st, label(st, f.owner, f.name), f.owner, f.ships, fleetAtk(st, f), f.autoWarp && canWarp(st, f) ? C.warpThreshold : 0);
-  const B = sideOf(st, label(st, g.owner, g.name), g.owner, g.ships, fleetAtk(st, g), g.autoWarp && canWarp(st, g) ? C.warpThreshold : 0);
-  const aB = counts(st, f.owner, f.ships), bB = counts(st, g.owner, g.ships);
-  const res = BT.fight(R(st), A, B);
-  writeBack(A); writeBack(B);
-  f.ships = f.ships.filter(u => u.hp > 0); g.ships = g.ships.filter(u => u.hp > 0);
-  const win = res.winner === 'A' ? f : g, lose = win === f ? g : f, lw = win === f ? res.warped.B : res.warped.A;
-  let outcome = st.emp[win.owner].name + ' won';
-  if (!lose.ships.length) { outcome += ', ' + st.emp[lose.owner].name + ' fleet destroyed'; loot(st, win, lose); removeFleet(st, lose); }
-  else if (lw) { warp(st, lose, 'auto'); outcome += ', ' + st.emp[lose.owner].name + ' warped out'; }
-  else { lose.noEngage = st.tick + sec(10); if (isEmpire(lose.owner)) goHome(st, lose); else setOrder(st, lose, { t: 'move' }, clampX(pos(st, lose).x + (rand(st) - .5) * 40), clampX(pos(st, lose).y + (rand(st) - .5) * 40)); outcome += ', ' + st.emp[lose.owner].name + ' retreated'; }
-  if (!win.ships.length) removeFleet(st, win);
-  else { win.noEngage = st.tick + sec(2); const pv = win.order.prev; setOrder(st, win, pv ? { t: 'move' } : { t: 'idle' }, pv ? pv.x : undefined, pv ? pv.y : undefined); }
-  return report(st, A, B, res, pf, outcome, aB, bB);
+// after a won battle: chasers go back to their earlier move (or hold); everyone else carries on with the order they had
+function resume(st, g) {
+  const o = g.order, d = g.dest; g.dest = null;
+  if (o.t === 'chase' || o.t === 'attack') { const pv = o.prev; setOrder(st, g, pv ? { t: 'move' } : { t: 'idle' }, pv ? pv.x : undefined, pv ? pv.y : undefined); }
+  else if (d && o.t !== 'idle') setOrder(st, g, o, d.x, d.y); else setOrder(st, g, { t: 'idle' });
 }
+// instant resolve (tests / tools): engage and run exchanges until the battle ends
+function resolveNow(st, bt) { let r = null; for (let i = 0; i <= C.battleMaxRounds + 1 && !r; i++) r = battleRound(st, bt); return r; }
+function fleetBattle(st, f, g) { const bt = engage(st, f, g); return bt ? resolveNow(st, bt) : null; }
+function baseBattle(st, f, b) { const bt = engage(st, f, b); return bt ? resolveNow(st, bt) : null; }
 function loot(st, win, lose) {
   if (lose.owner === 'pirates' || lose.owner === 'monsters') {
     const k = lose.owner === 'monsters' ? 600 : 120;
@@ -492,53 +650,13 @@ function loot(st, win, lose) {
   }
   for (const r in lose.cargo) win.cargo[r] = (win.cargo[r] || 0) + lose.cargo[r];
 }
-function defenders(st, b) {
-  const list = b.garrison.filter(u => !stat(st, b.owner, u.d).civ).slice();
-  const e = st.emp[b.owner], tur = stat(st, b.owner, 'turret');
-  const n = b.kind === 'home' ? e.bld.defense : b.kind === 'colony' ? 1 : D.SB.turrets(sbLv(b));
-  const turrets = []; for (let i = 0; i < n; i++) turrets.push({ d: 'turret', hp: tur.hp, ar: tur.armor, turret: true });
-  const core = b.id[0] === 's' ? [{ d: 'sbcore', hp: b.hp, ar: b.ar, core: true }] : [];
-  return core.concat(turrets, list);
-}
 const sbAtk = b => b.id[0] === 's' ? 1 + modEff(b, 'defense') : 1; // Weapon Battery boosts the base side's damage
-function baseBattle(st, f, b) {
-  const defs = defenders(st, b);
-  const A = sideOf(st, label(st, f.owner, f.name), f.owner, f.ships, fleetAtk(st, f), f.autoWarp && canWarp(st, f) ? C.warpThreshold : 0);
-  const B = sideOf(st, label(st, b.owner, baseName(st, b)), b.owner, defs, sbAtk(b), 0);
-  const aB = counts(st, f.owner, f.ships), bB = counts(st, b.owner, defs);
-  const res = BT.fight(R(st), A, B);
-  writeBack(A); writeBack(B);
-  f.ships = f.ships.filter(u => u.hp > 0);
-  b.garrison = b.garrison.filter(u => u.hp > 0);
-  const core = defs.find(u => u.core); if (core) { b.hp = core.hp; b.ar = core.ar; }
-  const e = st.emp[b.owner], fo = st.emp[f.owner].name, bo = e.name;
-  let outcome;
-  if (res.winner === 'A' && f.ships.length) {
-    if (b.id[0] === 's') { // star bases are destroyed, never captured; part of the stored supplies drop
-      for (const r of D.RES) f.cargo[r] = (f.cargo[r] || 0) + Math.floor(b.store[r] * C.sbDrop * (1 - modEff(b, 'storage')));
-      st.starbases.splice(st.starbases.indexOf(b), 1); outcome = fo + ' destroyed a ' + bo + ' Star Base';
-    } else if (b.kind === 'colony' && isEmpire(f.owner) && (!b.garrison.length || !core)) {
-      b.owner = f.owner; b.garrison = []; outcome = fo + ' captured a ' + bo + ' colony';
-    } else { // home planets (and colonies hit by pirates) can only be raided
-      const cap = cmdOf(st, f.owner, f.ships) * 60;
-      for (const r of D.RES) { const k = Math.min(Math.floor(e.res[r] * C.raidFrac), cap / 4); e.res[r] -= k; f.cargo[r] = (f.cargo[r] || 0) + k; }
-      outcome = fo + ' raided the ' + bo + ' ' + baseName(st, b);
-    }
-    f.noEngage = st.tick + sec(3);
-    if (isEmpire(f.owner)) goHome(st, f); else setOrder(st, f, { t: 'idle' });
-  } else {
-    outcome = bo + ' ' + baseName(st, b) + ' held against ' + fo;
-    if (!f.ships.length) removeFleet(st, f);
-    else if (res.warped.A) warp(st, f, 'auto');
-    else { f.noEngage = st.tick + sec(10); if (isEmpire(f.owner)) goHome(st, f); else setOrder(st, f, { t: 'idle' }); }
-  }
-  return report(st, A, B, res, b, outcome, aB, bB);
-}
 // Warp Retreat: lose ~20% of ships, jump to nearest own base, damaged debuff, cooldown
 function warp(st, f, why) {
   const p = pos(st, f), b = nearestBase(st, f.owner, p.x, p.y);
   const n = f.ships.length, lose = n > 1 ? Math.max(1, Math.round(n * C.warpLoss)) : 0;
   for (let i = 0; i < lose; i++) f.ships.splice((rand(st) * f.ships.length) | 0, 1);
+  if (f.bat) leaveBattle(st, f, false);
   f.warpCd = st.tick + sec(C.warpCooldown); f.dmgUntil = st.tick + sec(C.warpDamaged); f.noEngage = st.tick + sec(5);
   const to = b || p;
   f.x0 = f.x1 = to.x + 3; f.y0 = f.y1 = to.y + 3; f.t0 = st.tick; f.order = { t: 'idle' }; f.spd = fleetSpeed(st, f);
@@ -550,7 +668,7 @@ function warp(st, f, why) {
 function npcTick(st) {
   const t = st.tick;
   for (const f of st.fleets) {
-    if (isEmpire(f.owner) || f.order.t !== 'idle' || f.noEngage > t + sec(5)) continue;
+    if (isEmpire(f.owner) || f.bat || f.order.t !== 'idle' || f.noEngage > t + sec(5)) continue;
     if (rand(st) < (f.owner === 'monsters' ? .03 : .15)) {
       const p = pos(st, f);
       setOrder(st, f, { t: 'move' }, clampX(p.x + (rand(st) - .5) * 60), clampX(p.y + (rand(st) - .5) * 60));
@@ -571,6 +689,8 @@ function save(st) { return JSON.stringify(st); }
 function load(s) { const st = JSON.parse(s); if (!st || st.v !== 1) throw new Error('bad save'); return migrate(st); }
 // older saves: star bases get level/modules; civil template designs pick up current hull costs/times (ships already built are kept)
 function migrate(st) {
+  if (!st.battles) st.battles = []; // pre-battle saves: fights were instant, nothing is locked
+  for (const f of st.fleets) if (f.bat && !st.battles.some(b => b.id === f.bat)) f.bat = null;
   // the old Warp Jammer research is gone: only the Jammer Array module jams now
   for (const b of st.starbases) { delete b.jammer; if (!b.lv) b.lv = 1; if (!b.mods) b.mods = [null, null, null]; if (b.uq === undefined) b.uq = null; if (!b.gateCd) b.gateCd = 0; }
   for (const id in st.emp) { const e = st.emp[id]; if (e.research) delete e.research.jammer; if (e.rq && !D.RESEARCH[e.rq.id]) e.rq = null; }
@@ -579,5 +699,5 @@ function migrate(st) {
   }
   return st;
 }
-return Object.assign({ D, BT, DT, TPS, sec, newGame, step, save, load, fleetSpeed, fleetSensor, inSupply, supplyRange, canWarp, warp, fleetBattle, baseBattle, newFleet, mkShip, buildTime, isEmpire, objPos, counts }, API);
+return Object.assign({ D, BT, DT, TPS, sec, newGame, step, save, load, fleetSpeed, fleetSensor, inSupply, supplyRange, canWarp, warp, fleetBattle, baseBattle, engage, leaveBattle, battleRound, battleOf, sideKey, newFleet, mkShip, buildTime, isEmpire, objPos, counts }, API);
 });

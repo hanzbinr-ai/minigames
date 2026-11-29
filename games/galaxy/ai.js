@@ -30,7 +30,7 @@ function think(st, e, X) {
   }
   // fleets in space with nothing to do go home
   const mine = st.fleets.filter(f => f.owner === id);
-  for (const f of mine) if (f.order.t === 'idle' && !X.civil(st, f)) X.act(st, id, { type: 'return', fleet: f.id });
+  for (const f of mine) if (f.order.t === 'idle' && !f.bat && !X.civil(st, f)) X.act(st, id, { type: 'return', fleet: f.id });
   // send out a fleet now and then
   const warCmd = X.cmdOf(st, id, home.garrison.filter(u => !X.stat(st, id, u.d).civ));
   if (warCmd >= 14 && mine.filter(f => !X.civil(st, f)).length < 2 && r() < .5) {

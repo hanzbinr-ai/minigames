@@ -90,14 +90,14 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   const col = st.planets.find(p => !p.owner); col.owner = 'ai1'; col.kind = 'colony';
   const f = S.newFleet(st, 'player', col.x + 1, col.y, Array.from({ length: 6 }, () => S.mkShip(e, 'hunter')).concat(Array.from({ length: 4 }, () => S.mkShip(e, 'raider'))));
   S.act(st, 'player', { type: 'attack', fleet: f.id, target: col.id });
-  S.step(st);
+  for (let i = 0; i < 200 && col.owner !== 'player'; i++) S.step(st);
   const rep = st.reports[st.reports.length - 1];
   console.log('  ' + (rep ? rep.outcome : 'no battle'));
   ok(col.owner === 'player' && col.kind === 'colony', 'empire fleet captures an undefended enemy colony');
   const home = S.byId(st, st.emp.ai2.home), before = st.emp.ai2.res.metal;
   st.emp.ai2.bld.defense = 0; home.garrison = [];
   const g = S.newFleet(st, 'player', home.x + 1, home.y, Array.from({ length: 6 }, () => S.mkShip(e, 'hunter')));
-  S.act(st, 'player', { type: 'attack', fleet: g.id, target: home.id }); S.step(st);
+  S.act(st, 'player', { type: 'attack', fleet: g.id, target: home.id }); for (let i = 0; i < 20 && !(g.cargo.metal > 0); i++) S.step(st);
   ok(home.owner === 'ai2' && st.emp.ai2.res.metal < before && g.cargo.metal > 0, 'home planets are raided, never captured');
 }
 // 6. star base destruction drops stored supplies
@@ -204,8 +204,9 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   ok(S.sbAtk(A) === 1 + D.MODULES.defense.eff[0], 'Weapon Battery raises base damage x' + S.sbAtk(A));
   ok(act({ type: 'sbModule', base: B2.id, slot: 0, mod: 'trader' }).ok, 'same module allowed on another base'); run(B2); act({ type: 'sbDemolish', base: B2.id, slot: 0 });
   // retaliation measurable: same attackers vs base with/without battery
-  const dmg = withBattery => { const t = S.load(S.save(st)), b = S.byId(t, A.id); if (!withBattery) b.mods[2] = null; b.garrison = []; let lost = 0;
-    for (let i = 0; i < 6; i++) { const f = S.newFleet(t, 'ai1', b.x + 1, b.y, Array.from({ length: 12 }, () => S.mkShip(t.emp.ai1, 'raider'))); b.hp = 1e5; S.baseBattle(t, f, b); lost += 12 - f.ships.length; } return lost; };
+  const dmg = withBattery => { S.D.CFG.aiRetreat = 0; const t = S.load(S.save(st)), b = S.byId(t, A.id); if (!withBattery) b.mods[2] = null; b.garrison = []; let lost = 0;
+    for (let i = 0; i < 6; i++) { const f = S.newFleet(t, 'ai1', b.x + 1, b.y, Array.from({ length: 12 }, () => S.mkShip(t.emp.ai1, 'raider'))); f.autoWarp = false; f.stance = 'aggressive'; b.hp = 1e5;
+      const bt = S.engage(t, f, b); for (let k = 0; k < 8 && t.battles.includes(bt); k++) S.battleRound(t, bt); lost += 12 - f.ships.length; f.bat = null; t.battles = []; } S.D.CFG.aiRetreat = .35; return lost; }; // 8 exchanges each, AI retreat off
   const l0 = dmg(false), l1 = dmg(true); console.log(`  attackers lost: no battery ${l0}, battery ${l1}`); ok(l1 > l0, 'battery kills more attackers');
   // demolish refund 50%
   const m0 = e.res.metal, spent = A.mods[0].spent.metal; r = act({ type: 'sbDemolish', base: A.id, slot: 0 });
@@ -220,13 +221,15 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   e.bld.hq = 4; B2.lv = 1;
   ok(act({ type: 'sbModule', base: A.id, slot: 1, mod: 'jumpgate' }).ok === false, 'slot busy with supply -> cannot add gate there');
   act({ type: 'sbDemolish', base: A.id, slot: 1 }); ok(act({ type: 'sbModule', base: A.id, slot: 1, mod: 'jumpgate' }).ok, 'gate A'); run(A);
+  st.fleets = st.fleets.filter(g => g.owner === 'player'); // keep pirates off the lone test raider (battles now last, it could be caught mid-test)
   const f = S.newFleet(st, 'player', A.x + 1, A.y, [S.mkShip(e, 'raider')]);
+  f.noEngage = 1e9; // new pirate spawns ignore it too
   r = act({ type: 'jump', fleet: f.id, to: B2.id }); ok(!r.ok && /no Jump Gate/.test(r.err), 'target needs its own gate');
   ok(act({ type: 'sbModule', base: B2.id, slot: 0, mod: 'jumpgate' }).ok, 'gate B'); run(B2);
   ok(act({ type: 'jump', fleet: f.id, to: B2.id }).ok && Math.hypot(S.pos(st, f).x - B2.x, S.pos(st, f).y - B2.y) < 5, 'fleet jumped instantly');
   r = act({ type: 'jump', fleet: f.id, to: A.id }); ok(!r.ok && /recharging 120s/.test(r.err), 'gate cooldown 120s at Lv 1: ' + r.err);
   for (let i = 0; i < 120 * S.TPS; i++) S.step(st);
-  ok(act({ type: 'jump', fleet: f.id, to: A.id }).ok, 'jump again after cooldown');
+  { const rr = act({ type: 'jump', fleet: f.id, to: A.id }); if (!rr.ok) console.log('  jump err: ' + rr.err + ' bat ' + f.bat + ' alive ' + st.fleets.includes(f)); ok(rr.ok, 'jump again after cooldown'); }
   // old save without levels/modules
   const old = JSON.parse(S.save(st)); for (const b of old.starbases) { delete b.lv; delete b.mods; delete b.uq; delete b.gateCd; }
   old.emp.player.designs.colonyship.s.cost = { metal: 300, crystal: 200, gas: 100 };
@@ -249,6 +252,87 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   ok(!D.RESEARCH.jammer && !Object.values(D.RESEARCH).some(r => r.req === 'jammer'), 'Warp Jammer research gone, nothing requires it');
   const en = S.newFleet(ld, 'ai1', 62, 140, [S.mkShip(ld.emp.ai1, 'hunter')]); ld.emp.ai1.research.warp = true;
   ok(S.canWarp(ld, en), 'an old jammer flag on a Star Base no longer blocks warps (only the Jammer Array module does)');
+}
+// 13. RoK-style ongoing battles: gradual losses, retreat, reinforcements, base retaliation per exchange, no stalls, old saves
+{
+  const C = D.CFG;
+  const setup = (seed, ca, cb, opt = {}) => {
+    const st = S.newGame(seed); st.fleets = []; const mk = (o, comp) => comp.flatMap(([d, n]) => Array.from({ length: n }, () => S.mkShip(st.emp[o], d)));
+    const f = S.newFleet(st, 'player', 100, 100, mk('player', ca), { name: 'Blue' }), g = S.newFleet(st, 'ai1', 100 + C.contact - .5, 100, mk('ai1', cb), { name: 'Red' });
+    f.autoWarp = g.autoWarp = false; if (opt.stay) g.stance = 'defensive';
+    S.act(st, 'player', { type: 'chase', fleet: f.id, target: g.id }); return { st, f, g, mk };
+  };
+  const even = [['raider', 6], ['hunter', 4], ['warden', 2]];
+  // gradual: an even fight spreads its losses over many exchanges and lasts 15-40 s of game time
+  { const durs = [], spread = []; let started = 0;
+    for (let s = 1; s <= 8; s++) {
+      const { st, f, g } = setup(s, even, even); let lossT = new Set(), prev = f.ships.length + g.ships.length, t0 = null, rep = null;
+      for (let i = 0; i < 4 * 200 && !rep; i++) {
+        S.step(st); if (f.bat && t0 === null) { t0 = st.tick; started++; }
+        const n = (st.fleets.includes(f) ? f.ships.length : 0) + (st.fleets.includes(g) ? g.ships.length : 0); if (n < prev) lossT.add(st.tick); prev = n;
+        rep = t0 !== null && !st.battles.length && st.reports[st.reports.length - 1];
+      }
+      durs.push(rep.dur); spread.push(lossT.size);
+    }
+    durs.sort((a, b) => a - b);
+    console.log(`  even 12v12 battles: durations ${durs.join(',')} s · loss moments ${spread.join(',')}`);
+    ok(started === 8, 'contact starts an ongoing battle (fleets locked, f.bat set)');
+    ok(durs[4] >= 15 && durs[4] <= 40 && durs[0] >= 8, 'even fight lasts ~15-40 s of game time (median ' + durs[4] + ' s)');
+    ok(Math.min(...spread) >= 6, 'ships are lost gradually over many exchanges, not in one go');
+  }
+  // outcome follows power; outmatched side dies faster
+  { let wins = 0, d2 = []; for (let s = 1; s <= 10; s++) { const { st, f, g } = setup(s, [['hunter', 8], ['raider', 8]], [['hunter', 4], ['raider', 4]]); S.D.CFG.aiRetreat = 0; const bt = S.engage(st, f, g); let r = null; while (!r) r = S.battleRound(st, bt); S.D.CFG.aiRetreat = .35; if (r.winner === 'A') wins++; d2.push(r.dur); }
+    console.log(`  2:1 fights: stronger side won ${wins}/10, durations ${d2.join(',')} s`); ok(wins === 10 && Math.max(...d2) < 20, 'stronger side wins 2:1 fights, and faster than an even fight'); }
+  // retreat mid-battle saves the survivors (parting volley costs a little)
+  { const run = retreat => { const { st, f, g } = setup(3, [['raider', 6], ['hunter', 2]], [['hunter', 10], ['raider', 8]]); st.emp.ai1.ai.next = 1e9;
+      for (let i = 0; i < 4 * 5; i++) S.step(st); const before = f.ships.length, inBat = !!f.bat;
+      if (retreat) { const r = S.act(st, 'player', { type: 'retreat', fleet: f.id }); if (!r.ok) return { err: r.err }; }
+      for (let i = 0; i < 4 * 60; i++) { S.step(st); st.fleets = st.fleets.filter(x => x.owner === 'player' || x.owner === 'ai1'); } // no fresh pirate spawns in this duel
+      const home = S.byId(st, st.emp.player.home), safe = st.fleets.includes(f) || (f.ships[0] && home.garrison.includes(f.ships[0]));
+      return { inBat, before, alive: safe ? f.ships.length : 0, free: !f.bat, report: st.reports[st.reports.length - 1] }; };
+    const stay = run(false), go = run(true);
+    console.log(`  outmatched: stay -> ${stay.alive} left; retreat at ${go.before} ships -> ${go.alive} made it home (${go.report && go.report.outcome})`);
+    ok(go.inBat && go.alive > 0 && go.alive <= go.before && go.free && stay.alive === 0, 'retreating mid-battle saves survivors; staying loses the fleet'); }
+  // moving away mid-battle is a retreat too (parting volley), and Passive stance flees on its own
+  { const { st, f, g } = setup(4, even, even); for (let i = 0; i < 4 * 4; i++) S.step(st); const was = !!f.bat;
+    const r = S.act(st, 'player', { type: 'move', fleet: f.id, x: 60, y: 100 }); ok(was && r.ok && !f.bat && f.order.t === 'move', 'a move order pulls the fleet out of its battle');
+    const q = setup(5, even, even); q.f.stance = 'passive'; for (let i = 0; i < 4 * 6; i++) S.step(q.st); ok(!q.f.bat && q.f.order.t === 'return', 'Passive fleets flee a battle'); }
+  // reinforcements join the same battle (rally) and count in the report
+  { const { st, f, g, mk } = setup(6, even, [['raider', 8], ['hunter', 6], ['warden', 3]]); st.emp.ai1.ai.next = 1e9;
+    const h = S.newFleet(st, 'player', 80, 100, mk('player', [['hunter', 6]]), { name: 'Green' }); h.autoWarp = false;
+    for (let i = 0; i < 8; i++) S.step(st); const bt = st.battles[0];
+    const r = S.act(st, 'player', { type: 'join', fleet: h.id, battle: bt.id });
+    for (let i = 0; i < 4 * 12 && !h.bat; i++) S.step(st);
+    const joined = h.bat === bt.id && bt.a.fleets.includes(h.id) && bt.a.fleets.includes(f.id);
+    let rep = null; for (let i = 0; i < 4 * 120 && !rep; i++) { S.step(st); if (!st.battles.includes(bt)) rep = st.reports.find(x => x.t0 === bt.t0); }
+    console.log(`  reinforced battle: ${rep && rep.outcome}; before ${JSON.stringify(rep && rep.a.before)}`);
+    ok(r.ok && joined && rep && rep.a.before.Hunter >= 10, 'a second fleet joins the same battle on my side and shows in the report'); }
+  // bases retaliate every exchange; the Weapon Battery adds damage per exchange
+  { const dealt = battery => { const st = S.newGame(21), e = st.emp.player; st.fleets = [];
+      const sb = { id: 's950', owner: 'ai2', x: 100, y: 100, r: 3, hp: 2200, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], lv: 1, mods: [battery ? { id: 'defense', lv: 1 } : null, null, null], uq: null, gateCd: 0 }; st.starbases.push(sb);
+      const f = S.newFleet(st, 'player', 104, 100, Array.from({ length: 14 }, () => S.mkShip(e, 'hunter'))); f.autoWarp = false;
+      const bt = S.engage(st, f, sb), per = []; for (let i = 0; i < 6; i++) { S.battleRound(st, bt); per.push(bt.last ? bt.last.dmg[1] : 0); } return per; };
+    const a = dealt(false), b = dealt(true), sum = x => x.reduce((p, q) => p + q, 0);
+    console.log(`  base damage per exchange: plain ${a.join(',')} · battery ${b.join(',')}`);
+    ok(a.filter(x => x > 0).length >= 5, 'the base shoots back on (almost) every exchange'); ok(sum(b) > sum(a) * 1.15, 'Weapon Battery adds damage per exchange'); }
+  // AI-vs-AI / pirate battles never stall: a long game keeps battles short and the list small
+  { const st = S.newGame(77); let maxLen = 0, maxAge = 0; const t0 = Date.now();
+    for (let i = 0; i < 15 * 60 * 4; i++) { S.step(st); maxLen = Math.max(maxLen, st.battles.length); for (const b of st.battles) maxAge = Math.max(maxAge, st.tick - b.t0); }
+    const ms = (Date.now() - t0) / (15 * 60 * 4);
+    const reps = st.reports.length, durs = st.reports.map(r => r.dur || 0);
+    console.log(`  15 min game: ${reps} reports kept, max ${maxLen} battles at once, longest ${(maxAge / 4).toFixed(0)} s, avg ${(durs.reduce((a, b) => a + b, 0) / (durs.length || 1)).toFixed(1)} s · ${ms.toFixed(3)} ms/step`);
+    ok(reps > 5 && maxAge <= (C.battleMaxRounds + 2) * 4 && maxLen <= 12, 'battles end (no stalls) and stay few');
+    ok(ms < 1, 'sim step stays cheap with battles (< 1 ms/step)');
+    // locked fleets never drift
+    let drift = 0; for (let i = 0; i < 400; i++) { const before = st.fleets.filter(f => f.bat).map(f => [f, S.pos(st, f)]); S.step(st); for (const [f, p] of before) if (f.bat && st.fleets.includes(f)) { const q = S.pos(st, f); drift = Math.max(drift, Math.hypot(q.x - p.x, q.y - p.y)); } }
+    ok(drift < 1e-6, 'fleets locked in battle stay in place');
+    // mid-battle save/load round-trips
+    const back = S.load(S.save(st)); ok(JSON.stringify(back) === JSON.stringify(st), 'mid-battle state saves and loads as JSON');
+  }
+  // old saves from before ongoing battles load and keep running
+  { const st = S.newGame(31); for (let i = 0; i < 400; i++) S.step(st); const old = JSON.parse(S.save(st)); delete old.battles; if (old.fleets[0]) old.fleets[0].bat = 'b999';
+    let ld = null, e = null; try { ld = S.load(JSON.stringify(old)); for (let i = 0; i < 400; i++) S.step(ld); } catch (x) { e = x; }
+    ok(!e && Array.isArray(ld.battles) && !ld.fleets.some(f => f.bat === 'b999'), 'pre-battle saves load (battles list added, stray locks cleared)' + (e ? ': ' + e.message : '')); }
 }
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 process.exit(fails ? 1 : 0);

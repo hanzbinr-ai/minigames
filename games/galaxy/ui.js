@@ -34,11 +34,11 @@ function hud() {
   const sp = ui.G.speed + '×'; if ($('spd').textContent !== sp) $('spd').textContent = sp;
   for (const l of st().log) if (!seen.has(l)) { seen.add(l); if (l.who === ME && ui.toasts) toast(l.msg, l.ref); }
 }
-function toast(msg, ref) {
+function toast(msg, ref, ms) {
   const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg;
   d.onclick = () => { if (ref && ref[0] === 'r') { openSheet('reports'); showReport(ref); } else if (ref) select(ref, true); d.remove(); };
-  $('toasts').prepend(d); while ($('toasts').children.length > 3) $('toasts').lastChild.remove();
-  setTimeout(() => d.remove(), 4500);
+  $('toasts').prepend(d); const cap = innerHeight < 500 ? 2 : 3; while ($('toasts').children.length > cap) $('toasts').lastChild.remove();
+  setTimeout(() => d.remove(), ms || 4500);
 }
 
 // ---------- selection card ----------
@@ -48,7 +48,7 @@ function select(id, center) {
   if (o && center) { const p = S.objPos(st(), o); R.cam.x = p.x; R.cam.y = p.y; }
   card();
 }
-function fleetLine(f) { const o = f.order, T = o.target && S.byId(st(), o.target), on = T && T.owner && owner(T.owner); return { idle: 'Holding position', move: 'Moving', return: 'Returning to base', chase: 'Chasing ' + (on ? on.name : 'target'), attack: 'Attacking ' + (on ? on.name : 'target'), mine: 'Mining asteroids', colonize: 'Flying to colonize', starbase: 'Flying to build a Star Base' }[o.t] || o.t; }
+function fleetLine(f) { if (f.bat) return '⚔ In battle'; const o = f.order, T = o.target && S.byId(st(), o.target), on = T && T.owner && owner(T.owner); return { idle: 'Holding position', move: 'Moving', return: 'Returning to base', chase: 'Chasing ' + (on ? on.name : 'target'), attack: 'Attacking ' + (on ? on.name : 'target'), mine: 'Mining asteroids', colonize: 'Flying to colonize', starbase: 'Flying to build a Star Base' }[o.t] || o.t; }
 // asteroid card: fleets already in space get "Mine" buttons; every base with warships gets a one-tap "send miners" (launch + mine)
 function sendMiners(G, o) {
   const inSpace = G.fleets.filter(f => f.owner === ME && !S.civil(G, f));
@@ -100,12 +100,27 @@ function sbPanel(G, b) {
   });
   return h + '</div>';
 }
+// live battle panel: both sides' strength bars, Retreat for my fleets in it, Reinforce with my nearby fleets
+function battlePanel(G, bt) {
+  const mine = bt.a.owner === ME ? 'a' : bt.b.owner === ME ? 'b' : null, sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+  const cnt = k => { let n = 0; for (const id of bt[k].fleets) { const f = S.byId(G, id); if (f && f.bat === bt.id) n += f.ships.length; }
+    const b = k === 'b' && bt.base && S.byId(G, bt.base); if (b) n += (b.id[0] === 's' && b.hp > 0 ? 1 : 0) + bt.turrets.length + b.garrison.filter(u => !S.stat(G, b.owner, u.d).civ).length; return n; };
+  let h = ['a', 'b'].map(k => { const e = owner(bt[k].owner), n0 = sum(bt[k].before) || 1, n = cnt(k);
+    return `<div class="bside"><div class="t"><span style="color:${e.color}">●</span> ${esc(bt[k].name)}${k === mine ? ' <span class="muted">(you)</span>' : ''}<span class="sp"></span><b>${n0} → ${n}</b></div><div class="bar2"><i style="width:${Math.round(100 * n / n0)}%;background:${e.color}"></i></div></div>`; }).join('');
+  if (!mine) return h + '<div class="muted">Not your fight: your fleets wait until it ends.</div>';
+  const inIt = bt[mine].fleets.map(id => S.byId(G, id)).filter(f => f && f.owner === ME && f.bat === bt.id), warpOk = owner(ME).research.warp;
+  if (inIt.length) h += `<div class="row">${inIt.map(f => `<button class="b red" data-tip="retreat" data-a='${JSON.stringify({ type: 'retreat', fleet: f.id })}'>↩ Retreat (${esc(f.name)})</button>${warpOk ? `<button class="b alt sm" data-tip="warp" ${S.canWarp(G, f) ? '' : 'disabled'} data-a='${JSON.stringify({ type: 'warp', fleet: f.id })}'>⚡ Warp</button>` : ''}`).join('')}</div>`;
+  const near = G.fleets.filter(f => f.owner === ME && !f.bat && !S.civil(G, f)).map(f => ({ f, d: S.dist(S.pos(G, f), bt) })).filter(x => x.d < 90).sort((a, b) => a.d - b.d).slice(0, 3);
+  h += near.length ? `<div class="muted" style="margin-top:6px">Reinforce</div><div class="row">${near.map(({ f, d }) => `<button class="b" data-tip="reinforce" data-a='${JSON.stringify({ type: 'join', fleet: f.id, battle: bt.id })}'>➕ ${esc(f.name)} · ${f.ships.length} ships · ~${Math.ceil(d / Math.max(.1, S.fleetSpeed(G, f)))}s</button>`).join('')}</div>`
+    : '<div class="muted" style="margin-top:6px">No free fleet nearby to reinforce · <span class="info" data-sheet="fleets">launch one</span></div>';
+  return h;
+}
 function card() {
   const c = $('card'), G = st(), o = ui.sel && S.byId(G, ui.sel);
   if (!ui.sel) { c.classList.add('hidden'); return; }
   const myF = ui.fleet && S.byId(G, ui.fleet), fName = myF ? esc(myF.name) : '';
   // action buttons for the selected fleet; with none selected, offer every combat fleet I have (or a way to launch one)
-  const btnF = (label, a, f) => `<button class="b" data-a='${JSON.stringify(Object.assign({ fleet: f.id }, a))}'>${label} (${esc(f.name)})</button>`;
+  const btnF = (label, a, f) => `<button class="b${/⚔/.test(label) ? ' atk' : ''}" data-a='${JSON.stringify(Object.assign({ fleet: f.id }, a))}'>${label} (${esc(f.name)})</button>`;
   const withF = (label, a) => {
     if (myF && myF.id !== ui.sel && !S.civil(G, myF)) return btnF(label, a, myF);
     const mine = G.fleets.filter(f => f.owner === ME && f.id !== ui.sel && !S.civil(G, f));
@@ -119,10 +134,14 @@ function card() {
       <div class="row">${myF && !S.civil(G, myF) ? `<button class="b" data-a='${JSON.stringify({ type: 'move', fleet: myF.id, x: m.x, y: m.y })}'>Move ${fName} here</button>` : ''}
       <button class="b alt" data-a='${JSON.stringify({ type: 'starbase', x: m.x, y: m.y })}'>🛰 Build Star Base here</button></div>`;
   } else if (!o) { ui.sel = null; c.classList.add('hidden'); return; }
+  else if (o.id[0] === 'b') {
+    h = `<h3>⚔ Battle <span class="muted">${Math.floor(o.r * D.CFG.battleTick)}s · exchange every ${D.CFG.battleTick}s</span><button class="ib x" data-x>✕</button></h3>` + battlePanel(G, o);
+  }
   else if (o.id[0] === 'f') {
     const e = owner(o.owner), p = S.pos(G, o);
     h = `<h3><span style="color:${e.color}">●</span>${esc(o.name || 'Fleet')} <span class="muted">${esc(e.name)}</span><button class="ib x" data-x>✕</button></h3>
       <div>${counts(o.owner, o.ships)}</div><div class="muted">${fleetLine(o)} · <span class="info" data-tip="stat:speed">speed ${S.fleetSpeed(G, o).toFixed(1)}</span> · <span class="info" data-tip="stat:cmd">command ${S.cmdOf(G, o.owner, o.ships)}${o.owner === ME ? '/' + S.cmdCap(G, ME) : ''}</span> · <span class="info" data-tip="stat:power">power ${S.power(G, o.owner, o.ships).toFixed(1)}</span>${o.owner === ME ? ` · <span class="info ${o.supply ? 'good' : 'warn'}" data-tip="stat:supply">${o.supply ? 'in supply' : 'no supply'}</span>` : ''}</div>`;
+    const fb = o.bat && S.battleOf(G, o); if (fb) h += `<div class="bbox">${battlePanel(G, fb)}</div>`;
     if (o.owner === ME) {
       const deb = [!o.supply && 'out of supply (−20%)', o.dmgUntil > G.tick && 'warp-damaged (−25%) ' + secs(o.dmgUntil - G.tick)].filter(Boolean).join(', ');
       const cargo = Object.keys(o.cargo).filter(r => o.cargo[r] >= 1).map(r => ri(r) + fmt(o.cargo[r])).join(' ');
@@ -131,7 +150,7 @@ function card() {
       const warpOk = owner(ME).research.warp, cd = o.warpCd > G.tick ? ' ' + secs(o.warpCd - G.tick) : '';
       h += `<div class="row"><button class="b alt" data-a='${JSON.stringify({ type: 'stop', fleet: o.id })}'>■ Stop</button><button class="b alt" data-a='${JSON.stringify({ type: 'return', fleet: o.id })}'>⌂ Return</button>
         ${warpOk ? `<button class="b red" data-tip="warp" data-a='${JSON.stringify({ type: 'warp', fleet: o.id })}'>⚡ Warp${cd}</button><button class="b sm ${o.autoWarp ? 'on' : 'alt'}" data-tip="autowarp" data-a='${JSON.stringify({ type: 'autoWarp', fleet: o.id, on: !o.autoWarp })}'>Auto-warp at 30%: ${o.autoWarp ? 'ON' : 'OFF'}</button>` : '<span class="muted info" data-tip="warp">Warp Retreat: research it</span>'}</div>
-        ${jumpRow(G, o)}<div class="muted" style="margin-top:6px">Tap the map to move (redirect anytime) · tap enemies to attack · asteroids to mine</div>`;
+        ${jumpRow(G, o)}<div class="muted" style="margin-top:6px">Tap space to move · tap an enemy to attack · your base to return · an asteroid to mine</div>`;
     } else h += `<div class="row">${withF('⚔ Attack', { type: 'chase', target: o.id })}</div>`;
   } else if (o.id[0] === 'p') {
     const e = o.owner && owner(o.owner), pt = D.PLANET[o.type];
@@ -230,7 +249,7 @@ const SHEETS = {
     const G = st();
     return ['☰ Menu', `<div class="it"><div class="t">Game speed<span class="sp"></span>${[1, 2, 4, 8].map(s => `<button class="chip ${ui.G.speed === s ? 'on' : ''}" data-speed="${s}">${s}×</button>`).join('')}</div></div>
       <div class="row"><button class="b" data-cmd="save">💾 Save now</button><button class="b red" data-cmd="new">✦ New game</button><a class="b alt" href="../../" style="text-decoration:none">◀ Portal</a></div>
-      <h4>How to play</h4><div class="muted" style="line-height:1.5">• Drag to pan, pinch or scroll to zoom, tap to select.<br>• Your home planet never moves and can't be captured, only raided. Upgrade mines for income.<br>• Build a Colony Ship, then tap a free planet → Colonize. Colonies produce their planet's resource and can be captured.<br>• Construction Ship → tap empty space → Star Base: a military depot with turrets, repairs and supply range.<br>• Outside supply range fleets lose 20% speed and attack.<br>• Select a fleet, then tap anywhere to move — redirect any time. Tap an enemy to attack or chase.<br>• Design ships: lasers beat armor, railguns beat shields, torpedoes skip shields but get shot down by point defense. Mix hull classes for a formation bonus.</div>
+      <h4>How to play</h4><div class="muted" style="line-height:1.5">• Drag to pan, pinch or scroll to zoom, tap to select.<br>• Your home planet never moves and can't be captured, only raided. Upgrade mines for income.<br>• Build a Colony Ship, then tap a free planet → Colonize. Colonies produce their planet's resource and can be captured.<br>• Construction Ship → tap empty space → Star Base: a military depot with turrets, repairs and supply range.<br>• Outside supply range fleets lose 20% speed and attack.<br>• Select a fleet, then tap space to move (redirect any time), tap an enemy to attack, your base to return. Tap the fleet again to deselect. Desktop: right-click to order; phones: long-press.<br>• Battles take time: ships fall one by one. Tap the ⚔ badge to watch, Retreat (the enemy gets a parting volley) or send Reinforcements.<br>• Design ships: lasers beat armor, railguns beat shields, torpedoes skip shields but get shot down by point defense. Mix hull classes for a formation bonus.</div>
       <p class="muted">${D.TITLE} v${ui.G.version} · game time ${clock(G.tick)} · seed ${G.seed}</p>`];
   },
   sbtrain() { const sb = S.byId(st(), ui.view && ui.view.base); return ['🛰 Star Base shipyard', sb ? `<div class="muted">Paid from the depot's supplies: ${D.RES.map(r => ri(r) + fmt(sb.store[r])).join(' ')}</div>` + shipyard(sb) : 'Star Base lost'];
@@ -305,10 +324,10 @@ function reportView(id) {
   const r = st().reports.find(x => x.id === id); if (!r) return ['Report', 'Report expired'];
   const side = (s, i) => `<div class="it"><div class="t"><span style="color:${owner(s.owner).color}">●</span>${esc(s.name)}<span class="sp"></span><span class="${(r.winner === 'A') === (i === 0) ? 'good' : 'bad'}">${(r.winner === 'A') === (i === 0) ? 'Won' : 'Lost'}</span></div>
     <div class="muted">Before: ${Object.keys(s.before).map(k => s.before[k] + ' ' + k).join(', ')}<br>After: ${Object.keys(s.after).map(k => s.after[k] + ' ' + k).join(', ') || 'nothing left'}<br>Strength lost ${Math.round(s.lost * 100)}%${r.formation && r.formation[i] ? ' · formation bonus active' : ''}</div></div>`;
-  let h = `<div class="muted">${esc(r.outcome)} · at ${r.x}, ${r.y}</div>` + side(r.a, 0) + side(r.b, 1) + '<h4>Rounds</h4><table><tr><th>#</th><th>Side</th><th>Shots</th><th>Hits</th><th>Shot down</th><th>Dmg shield/armor/hull</th><th>Kills</th></tr>';
+  let h = `<div class="muted">${esc(r.outcome)} · at ${r.x}, ${r.y}</div>` + side(r.a, 0) + side(r.b, 1) + '<h4>' + (r.dur ? 'Battle · ' + r.dur + ' s' : 'Rounds') + '</h4><table><tr><th>' + (r.dur ? 'Time' : '#') + '</th><th>Side</th><th>Shots</th><th>Hits</th><th>Shot down</th><th>Dmg shield/armor/hull</th><th>Kills</th></tr>';
   for (const rd of r.rounds) rd.sides.forEach((s, i) => { h += `<tr><td>${i ? '' : rd.r}</td><td style="color:${owner(i ? r.b.owner : r.a.owner).color}">${i ? 'B' : 'A'}</td><td>${s.shots}</td><td>${s.hits}</td><td>${s.intercepted}</td><td>${s.dmg.shield}/${s.dmg.armor}/${s.dmg.hull}</td><td>${s.kills.length ? s.kills.length + ' (' + [...new Set(s.kills)].join(', ') + ')' : ''}</td></tr>`; });
   h += '</table>' + (r.rounds.some(x => x.note) ? `<p class="warn">${r.rounds.filter(x => x.note).map(x => 'Round ' + x.r + ': ' + esc(x.note)).join('<br>')}</p>` : '') +
-    '<p class="muted">Long-range weapons fire from round 1, medium from 2, short from 3. Fighters ignore range.</p>';
+    (r.dur ? '<p class="muted">One exchange of fire every second; rows sum 5 exchanges. Long-range weapons fire from the 1st, medium from the 2nd, short from the 3rd.</p>' : '<p class="muted">Long-range weapons fire from round 1, medium from 2, short from 3. Fighters ignore range.</p>');
   return ['📜 Battle report', h];
 }
 function showReport(id) { ui.view = { rep: id }; renderSheet(); $('sh-body').scrollTop = 0; }
@@ -322,7 +341,7 @@ document.addEventListener('click', ev => {
   if (ds.sbpick !== undefined) { ui.sbPick = ds.sbpick === '' ? null : +ds.sbpick; ui.sbPickBase = ds.sbbase || ui.sbPickBase; card(); return; }
   if (ds.col) { ui.col = ds.col; ui.sheet = null; openSheet('colony'); return; }
   if (ds.bsel !== undefined) { ui.bsel = ds.bsel || null; ui.lastHtml = null; renderSheet(); return; }
-  if (ds.x !== undefined) { ui.sel = null; ui.mark = null; card(); return; }
+  if (ds.x !== undefined) { deselect(); return; }
   if (ds.rep) { showReport(ds.rep); return; }
   if (ds.speed) { ui.G.speed = +ds.speed; renderSheet(); hud(); return; }
   if (ds.hull) { ui.des.hull = ds.hull; ui.des.mods = ui.des.mods.slice(0, D.HULLS[ds.hull].slots); renderSheet(); return; }
@@ -341,7 +360,9 @@ document.addEventListener('click', ev => {
     if (r.ok && a.type === 'launch') { closeSheet(); select(r.id, true); toast('Fleet launched: tap the map to send it'); }
     if (r.ok && (a.type === 'colonize' || a.type === 'starbase')) { select(r.id); toast(a.type === 'colonize' ? 'Colony ship on its way' : 'Construction ship on its way'); }
     if (r.ok && a.type === 'move') { ui.mark = { x: a.x, y: a.y }; select(a.fleet); }
-    if (r.ok && (a.type === 'chase' || a.type === 'attack' || a.type === 'mine')) select(a.fleet);
+    if (r.ok && (a.type === 'chase' || a.type === 'attack' || a.type === 'mine')) { select(a.fleet); if (a.type !== 'mine') toast('⚔ Attacking', null, 1600); }
+    if (r.ok && a.type === 'join') { select(a.fleet); toast('➕ Reinforcing the battle', null, 1600); }
+    if (r.ok && a.type === 'retreat') toast('↩ Retreating (took a parting volley)');
   }
 });
 document.addEventListener('change', ev => {
@@ -363,21 +384,56 @@ $('spd').onclick = () => { const v = [1, 2, 4, 8]; ui.G.speed = v[(v.indexOf(ui.
 for (const id of ['sheet', 'card']) $(id).addEventListener('pointerdown', () => { ui.touchT = performance.now(); });
 
 // ---------- map input: drag pan, pinch/wheel zoom, tap select ----------
-function tap(sx, sy) {
-  const G = st(), { obj, wx, wy } = R.pick(G, sx, sy), myF = ui.fleet && S.byId(G, ui.fleet), selIsMyFleet = myF && ui.sel === myF.id;
-  if (obj && obj.id[0] === 'a' && obj.amount > 0 && selIsMyFleet && !S.civil(G, myF)) { // RoK-style: tap a field with a fleet selected = gather
-    const r = act({ type: 'mine', fleet: myF.id, target: obj.id }); if (r.ok) { select(myF.id); toast('⛏ Mining: returns home when the hold is full'); } return; }
+// a fleet counts as "selected" when it is mine and is what the card shows; then taps are orders (RoK-style)
+function fleetSel(G) { const f = ui.fleet && S.byId(G, ui.fleet); return f && f.owner === ME && ui.sel === f.id ? f : null; }
+function deselect() { ui.sel = null; ui.fleet = null; ui.mark = null; card(); hint(); }
+function moveTo(f, x, y) { x = Math.max(2, Math.min(198, x)); y = Math.max(2, Math.min(198, y)); const r = act({ type: 'move', fleet: f.id, x, y }); if (r.ok) { ui.mark = { x, y }; select(f.id); toast(f.bat ? '↩ Retreating · moving' : '➜ Moving', null, 1600); } return r.ok; }
+// order the fleet at a tapped object. direct = right-click / long-press: attack bases at once too (a plain tap opens their card first)
+function command(G, f, obj, wx, wy, direct) {
+  if (!obj) return moveTo(f, wx, wy);
+  const k = obj.id[0];
+  if (k === 'b') { if (f.bat === obj.id) return false; if (obj.a.owner === ME || obj.b.owner === ME) { const r = act({ type: 'join', fleet: f.id, battle: obj.id }); if (r.ok) { select(f.id); toast('➕ Reinforcing the battle', null, 1600); } return true; } return false; }
+  if (k === 'a') { if (!(obj.amount > 0)) return moveTo(f, wx, wy); const r = act({ type: 'mine', fleet: f.id, target: obj.id }); if (r.ok) { select(f.id); toast('⛏ Mining: returns home when the hold is full'); } return true; }
+  if (k === 'f') { if (obj.owner === ME) return false; const r = act({ type: 'chase', fleet: f.id, target: obj.id }); if (r.ok) { select(f.id); toast('⚔ Attacking ' + (obj.name || owner(obj.owner).name), null, 1600); } return true; }
+  if (obj.owner === ME) { const r = act({ type: 'return', fleet: f.id, target: obj.id }); if (r.ok) { select(f.id); toast('⌂ Returning to ' + (k === 's' ? 'Star Base' : obj.kind === 'home' ? 'home' : 'colony'), null, 1600); } return true; }
+  if (!obj.owner) return moveTo(f, wx, wy); // free planet: just fly there
+  if (direct) { const r = act({ type: 'attack', fleet: f.id, target: obj.id }); if (r.ok) { select(f.id); toast('⚔ Attacking ' + owner(obj.owner).name, null, 1600); } return true; }
+  return false; // enemy planet / Star Base: open its card with the big Attack button
+}
+function tap(sx, sy, touch) {
+  const G = st(), myF = fleetSel(G), armed = myF && !S.civil(G, myF);
+  const { obj, wx, wy } = R.pick(G, sx, sy, { touch, fleetSel: !!armed });
+  if (obj && myF && obj.id === myF.id) return deselect(); // tap the selected fleet again = deselect
+  if (armed && command(G, myF, obj, wx, wy, false)) return;
   if (obj) { select(obj.id); return; }
   ui.mark = { x: Math.max(2, Math.min(198, wx)), y: Math.max(2, Math.min(198, wy)) };
-  if (selIsMyFleet && !S.civil(G, myF)) { act({ type: 'move', fleet: myF.id, x: ui.mark.x, y: ui.mark.y }); card(); return; }
   select('space');
 }
+// right-click (desktop) / long-press (touch): order the selected fleet (or the last one picked) without opening cards
+function order(sx, sy, touch) {
+  const G = st(), f = ui.fleet && S.byId(G, ui.fleet); if (!f || f.owner !== ME || S.civil(G, f)) return false;
+  const { obj, wx, wy } = R.pick(G, sx, sy, { touch, fleetSel: true }); if (obj && obj.id === f.id) return true;
+  if (!command(G, f, obj, wx, wy, true) && obj) select(obj.id);
+  return true;
+}
+const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
+function hint() {
+  const G = st(), f = G && fleetSel(G), el = $('hint'); if (!el) return;
+  const txt = !f || S.civil(G, f) ? '' : f.bat ? '⚔ In battle · Retreat on the card · moving away = retreat'
+    : fine ? 'Click space to move · click an enemy to attack · right-click = order · click fleet to deselect' : innerWidth < 600 ? 'Tap space: move · enemy: attack · fleet: deselect' : 'Tap space to move · tap enemy to attack · tap fleet to deselect';
+  if (el.textContent !== txt) el.textContent = txt; el.classList.toggle('hidden', !txt); document.body.classList.toggle('hint-on', !!txt);
+}
 function bindMap(cv) {
-  const pts = new Map(); let downAt = 0, moved = 0, pinch = null;
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 1) { downAt = performance.now(); moved = 0; } pinch = null; });
+  const pts = new Map(); let downAt = 0, moved = 0, pinch = null, lpT = 0, lpDone = false, kind = 'mouse';
+  cv.addEventListener('pointerdown', e => {
+    if (e.button === 2) return; // right button: handled by contextmenu
+    cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); kind = e.pointerType; clearTimeout(lpT); lpDone = false;
+    if (pts.size === 1) { downAt = performance.now(); moved = 0; const x = e.clientX, y = e.clientY; if (kind !== 'mouse') lpT = setTimeout(() => { if (moved < 10 && pts.size === 1 && order(x, y, true)) { lpDone = true; if (navigator.vibrate) navigator.vibrate(15); } }, 450); }
+    else clearTimeout(lpT);
+    pinch = null; });
   cv.addEventListener('pointermove', e => {
     const p = pts.get(e.pointerId); if (!p) return;
-    if (pts.size === 1) { const dx = e.clientX - p.x, dy = e.clientY - p.y; moved += Math.abs(dx) + Math.abs(dy); R.cam.x -= dx / R.unit(); R.cam.y -= dy / R.unit(); }
+    if (pts.size === 1) { const dx = e.clientX - p.x, dy = e.clientY - p.y; moved += Math.abs(dx) + Math.abs(dy); if (moved >= 10) clearTimeout(lpT); R.cam.x -= dx / R.unit(); R.cam.y -= dy / R.unit(); }
     p.x = e.clientX; p.y = e.clientY;
     if (pts.size === 2) {
       const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -386,14 +442,15 @@ function bindMap(cv) {
     }
     R.clampCam();
   });
-  const up = e => { const had = pts.delete(e.pointerId); if (had && !pts.size && moved < 10 && performance.now() - downAt < 500) tap(e.clientX, e.clientY); if (pts.size < 2) pinch = null; };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', e => { pts.delete(e.pointerId); pinch = null; });
+  const up = e => { clearTimeout(lpT); const had = pts.delete(e.pointerId); if (had && !pts.size && moved < 10 && !lpDone && performance.now() - downAt < 500) tap(e.clientX, e.clientY, e.pointerType !== 'mouse'); if (pts.size < 2) pinch = null; };
+  cv.addEventListener('contextmenu', e => { e.preventDefault(); order(e.clientX, e.clientY, false); });
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', e => { clearTimeout(lpT); pts.delete(e.pointerId); pinch = null; });
   cv.addEventListener('wheel', e => { e.preventDefault(); const [wx, wy] = R.toWorld(e.clientX, e.clientY); R.cam.z *= Math.exp(-e.deltaY * .0015); R.clampCam(); const [nx, ny] = R.toWorld(e.clientX, e.clientY); R.cam.x += wx - nx; R.cam.y += wy - ny; R.clampCam(); }, { passive: false });
 }
 // periodic refresh; skip sheet re-render right after a touch so buttons don't vanish under the finger
 let lastSheet = 0;
 function refresh(force) {
-  hud();
+  hud(); hint();
   const now = performance.now();
   if (ui.sel && (force || now - ui.touchT > 600)) card();
   if (ui.sheet && ui.sheet !== 'design' && (force || (now - lastSheet > 1000 && now - ui.touchT > 600))) { lastSheet = now; renderSheet(); }
@@ -416,8 +473,8 @@ const TIPS = {
   speed: () => 'Game speed. Tap to cycle 1× → 2× → 4× → 8×. Everything (timers, fleets, AI) runs faster.',
   nav: k => ({ home: 'Home planet: city view, buildings and the home shipyard.', fleets: 'Your fleets in space and the garrisons at each base. Launch ships from here.',
     design: 'Ship designer: pick a hull and modules. Lasers beat armor, railguns beat shields, torpedoes skip shields.', research: 'Research: unlock bigger hulls, better weapons, more colonies and warp.',
-    reports: 'Battle reports, round by round.', menu: 'Game speed, save, new game and how to play.' })[k],
-  stance: k => ({ aggressive: '<b>Aggressive</b>: when idle or moving, chases any enemy that enters sensor range.', defensive: "<b>Defensive</b>: holds its order and doesn't chase. It still fights when attacked.",
+    reports: 'Battle reports: who won, losses on each side, damage over time.', menu: 'Game speed, save, new game and how to play.' })[k],
+  stance: k => ({ aggressive: '<b>Aggressive</b>: when holding position, chases any enemy that enters sensor range. Move orders are always followed.', defensive: "<b>Defensive</b>: holds its order and doesn't chase. It still fights when attacked.",
     passive: '<b>Passive</b>: avoids fights. Flees to the nearest base when an enemy targets it.' })[k],
   warp: () => `<b>Warp Retreat</b>: instantly jump back to the nearest base. The fleet loses ${Math.round(D.CFG.warpLoss * 100)}% of its ships, is damaged (−25%) for ${D.CFG.warpDamaged}s, and the drive cools down for ${D.CFG.warpCooldown}s. Blocked near an enemy Star Base's Jammer Array. Needs the Warp research.`,
   civ: k => { const c = D.CIVIL[k], ck = S.civilCheck(st(), ME, k, 1); return `<b>${D.HULLS[k].name}</b>: unlocks at HQ ${c.unlock}, needs Shipyard Lv ${c.shipyard}. Max alive + queued: ${c.limit.slice().reverse().map(([hq, n]) => `${n} at HQ ${hq}+`).join(', ')}.${ck.why.length ? `<br><span class="req">${ck.why.map(esc).join(' · ')}</span>` : ''}`; },
@@ -426,6 +483,8 @@ const TIPS = {
   demolish: () => `Demolish this module to free the slot (tap twice to confirm). You get back ${Math.round(D.SB.refund * 100)}% of everything spent on it.`,
   jump: () => 'Jump Gate: instantly move this fleet to another of your Star Bases that has a Jump Gate. Both gates then recharge (120 / 90 / 60 s by gate level).',
   sendmine: () => 'Launches warships from that base (cheapest hulls first, within your command cap) and sends them straight to this field. Hold = 60 per command point; when it is full (or the field runs dry) the fleet flies home, unloads into your resources and rejoins the garrison. The fleet is Passive: it flees home if an enemy targets it.',
+  retreat: () => `<b>Retreat</b>: pull this fleet out of the battle and fly home. The enemy gets one free volley at it as it disengages. Any move order mid-battle does the same.`,
+  reinforce: () => 'Send this fleet into the battle on your side. It joins as soon as it arrives; several fleets can fight together.',
   autowarp: () => `<b>Auto-warp</b>: during a battle, warp out automatically when the fleet drops below ${Math.round(D.CFG.warpThreshold * 100)}% strength (if the drive is ready).`,
   stat: k => ({ speed: 'Map units per second. Set by the slowest ship and engines. −20% outside supply, −25% while warp-damaged.',
     cmd: 'Command points used by these ships / your fleet cap. Bigger hulls cost more. HQ levels and Logistics raise the cap.',
@@ -466,5 +525,5 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-tip]'); if (t && !actionable(t)) showTip(t, 2500); // info targets: tap / click shows the tip
 }, true);
 function markSeen(showLast) { const L = st().log; L.forEach((l, i) => { if (!(showLast && i === L.length - 1)) seen.add(l); }); ui.toasts = true; }
-self.NTUI = { ui, markSeen, init(G) { ui.G = G; bindMap($('map')); }, refresh, select, openSheet, closeSheet, showReport, toast, tap, card };
+self.NTUI = { ui, markSeen, init(G) { ui.G = G; bindMap($('map')); }, refresh, select, openSheet, closeSheet, showReport, toast, tap, order, card, deselect };
 })();

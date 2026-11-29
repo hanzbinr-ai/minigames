@@ -4,7 +4,7 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
 
 ## Architecture
 - `data.js`: all numbers (hulls, modules, buildings, research, factions, config).
-- `battle.js`: the design compiler (design → stat block, run once on save) and the 6-round battle.
+- `battle.js`: the design compiler (design → stat block, run once on save) and `round()`, one exchange of fire. sim.js runs ongoing battles with it; `fight()` (6 instant rounds) is kept for balance tests.
 - `sim.js`: the authoritative game state. It is pure (no DOM), deterministic from its seed (mulberry32 RNG kept in `state.rng`), and ticks at a fixed `dt` of 0.25 s. State is plain JSON. Every command goes through `act(state, owner, action)`.
 - `ai.js`: the AI empire brain. It uses the same `act()` as the player.
 - `sprites.js`, `render.js`, `ui.js`, `main.js`: the browser side (canvas, HUD, input, loop, localStorage save).
@@ -55,7 +55,7 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
 - They launch only from your own bases (home, colony or Star Base). Command cap = 16 + 4×(HQ−1), +8 with Logistics. At most 4 fleets.
 - Movement keeps only `from, to, startTick, speed`. Position = from + direction × speed × elapsed. A redirect re-anchors at the current position, so a fleet can be redirected, stopped, returned or set to chase at any time. Speed changes (supply, damage) re-anchor too.
 - Orders: move, stop, return (merge into the nearest base and unload cargo), chase or attack (follows a moving target), mine (fills the hold, then returns), colonize, build a Star Base.
-- Stance: **Aggressive** auto-chases hostile fleets inside sensor range. **Defensive** only fights when attacked. **Passive** runs home when a hostile is coming for it.
+- Stance: **Aggressive** auto-chases hostile fleets inside sensor range while holding position (an empire's move order is always followed; NPC wanderers still pounce). **Defensive** only fights when attacked. **Passive** runs home when a hostile is coming for it, and pulls out of a battle on the first exchange.
 - Fleet speed = slowest ship.
 - **Warp Retreat** (research): manual, or automatic when strength drops to 30% or less mid-battle. The fleet jumps to the nearest own base, loses 20% of its ships (at least 1), takes a −25% speed/attack "damaged" debuff for 60 s and has a 60 s cooldown. Enemy Star Base jammers block it.
 
@@ -66,14 +66,31 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
 - Utility: Engine (+15% speed, +4% evasion), Sensor (+15 detection range, +5% accuracy), Reactor (+6 power).
 - Total module power cannot exceed the reactor budget. Designs compile into a stat block once on save. Templates ship for every hull.
 
-## Battle (6 rounds, resolved instantly)
-1. Range bands: long-range weapons fire from round 1, medium from round 2, short from round 3. Fighters fire every round.
+## Battle (ongoing, RoK-style)
+- Contact (chase/attack within 2.5 + target radius) starts a battle object in `st.battles`. The attacker is set 6 units back so the two sides face each other. Every fleet in it is locked in place (`f.bat`), and its order is kept for afterwards.
+- Every 1 s (4 ticks) one exchange of fire runs (below) at 0.6× weapon damage with focus fire (shoot the most damaged ship of the picked class). Each side's damage is also scaled by (10 / its strength)^0.3, a softened square-root law: big stacks still win, but not instantly, and the last few ships still bite, so there is no endless tail. Shields carry over between exchanges and regen 0.6×25% per exchange.
+- Measured (`/workspace/tmp/galaxy/tune.js`, 12 seeds): even 10–12-ship fights last 17–34 s (median ~25 s) with losses at 10–13 different moments; 2:1 fights ~10 s (4 s when the AI side pulls out); 4:1 ~6 s; 44 v 44 ~45–65 s; 20 ships vs a home with 3 platforms ~26–31 s. Safety cap 120 exchanges.
+- Joining: a fleet of either side's owner that reaches the battle (attack/chase any enemy in it, or the **Reinforce** button = `join`) joins that side. Any number of fleets can join (rally). A third empire waits until the battle ends.
+- Leaving: **Retreat** (`retreat`), or any move/return/mine/attack-elsewhere order, pulls the fleet out after one free enemy volley (the parting hit), and stance hunters leave it alone for 15 s. Warp Retreat (manual or auto at ≤30% of the fleet's strength) leaves with no parting hit but costs 20% of the ships.
+- AI (empires and pirates, not monsters) pulls a fleet out when it has lost >40% and its side is below 0.35× the enemy's strength.
+- Bases fight the same way: Star Base core (hull stored on the base), defense platforms (kept on the battle object; home = Defense level, colony 1, Star Base 2–4) and garrison warships. The Weapon Battery multiplies their damage every exchange. Garrisons don't repair while their base is under attack.
+- End: a side with nothing left loses (or timeout: the side that lost the larger share retreats). Base results as before: Star Base destroyed (50% of stored supplies drop), colony captured, home raided. The report keeps before/after for each side (including ships that joined or left), strength lost, duration, and the exchanges summed in 5-second rows with notes (joined / retreated / warped out / destroyed).
+- Render: fleets face the enemy, up to 6 flickering beams per battle, floating damage numbers and 💥kills per exchange (capped at 24 on screen), strength bars "start → now" for both sides, and a ⚔ badge with the elapsed seconds. Tapping the badge opens the battle card: live bars, Retreat (and Warp) for my fleets, Reinforce for my free fleets within 90 units, with ETA.
+
+### One exchange of fire
+1. Range bands: long-range weapons fire from the 1st exchange, medium from the 2nd, short from the 3rd. Fighters fire every exchange.
 2. Hit chance = weapon accuracy + bonuses − target evasion − tracking penalty. The tracking penalty is 8% per size step the shooter is larger than its target, ×1.5 for big guns. Hit chance is clamped to 5–95%.
 3. Damage goes through shield, then armor, then hull, using each weapon's multiplier per layer. Torpedoes skip shields.
 4. Target choice is weighted, and Taunt raises the weight. While enemy escorts (frigates) are alive, torpedoes, fighters and short-range guns can only hit ships of size 2 or smaller.
 5. Formation bonus: 3 or more hull classes give +0.10 accuracy and ×1.1 evasion. A cruiser gives small hulls +5% accuracy and +3% evasion.
-6. After 6 rounds with both sides alive, the side that lost the larger share of its strength retreats. The report records shots, hits, shot-down torpedoes and fighters, damage per layer and kills for every round.
+6. The instant `fight()` (tests only) stops after 6 rounds; the side that lost the larger share retreats.
 - Measured balance (`test-sim.js`, 40 runs each): mixed 32-cmd fleet vs 4 battleships → mixed wins 40/40. Torpedo-corvette swarm beats battleships, flak/PD screen beats the swarm, and battleships beat the flak screen.
+
+## Map controls
+- Tap my fleet = select (white ring, card, and a hint bar: "Tap space: move · enemy: attack · fleet: deselect"). Tap it again or ✕ = deselect.
+- With a fleet selected: tap empty space or a free planet = move (pulsing destination marker, dashed path, short "Moving" toast). Tap an enemy fleet = attack at once. Tap an enemy planet or Star Base = its card with a big ⚔ Attack button. Tap my own base = return there. Tap an asteroid = mine. Tap a battle badge = reinforce it (or open its card if the fleet is already in it).
+- Right-click (desktop) or long-press for 450 ms (touch) = order the selected/last-picked fleet without opening cards (enemy bases are attacked at once).
+- Hit targets: ~26 px finger radius (16 px for a mouse). Fleets win over planets. With a fleet selected, planets only catch taps on their disc + 8 px, so the space around them stays tappable for moves. Order toasts last 1.6 s; landscape phones show at most 2 toasts.
 
 ## Research
 Cruiser → Battleship → Carrier hulls, Laser II, Railgun II, Colonial Admin I/II, Fleet Logistics, Warp Retreat.
