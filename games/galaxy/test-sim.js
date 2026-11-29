@@ -2,7 +2,7 @@
 const S = require('./sim.js'), B = S.BT, D = S.D;
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) fails++; };
-const ALL = { cruiser: 1, battleship: 1, carrier: 1, laser2: 1, railgun2: 1, warp: 1, jammer: 1 };
+const ALL = { cruiser: 1, battleship: 1, carrier: 1, laser2: 1, railgun2: 1, warp: 1 };
 const T = {}; for (const t of D.TEMPLATES) T[t.id] = B.compile(t, ALL).s;
 const cost = list => list.reduce((a, [id, n]) => a + Object.values(T[id].cost).reduce((x, y) => x + y, 0) * n, 0);
 const mk = (list, tab = T) => { const s = []; for (const [id, n] of list) for (let i = 0; i < n; i++) s.push({ st: tab[id], hp: tab[id].hp, ar: tab[id].armor }); return s; };
@@ -75,8 +75,8 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   ok(r.ok && f.ships.length === 8 && S.dist(p, home) < 6 && f.dmgUntil > st.tick, 'warp retreat jumps home, loses 20%, damaged debuff');
   ok(!S.act(st, 'player', { type: 'warp', fleet: f.id }).ok, 'warp has a cooldown');
   const g = S.newFleet(st, 'player', 100, 40, [S.mkShip(e, 'hunter'), S.mkShip(e, 'hunter')]);
-  st.starbases.push({ id: 's999', owner: 'ai1', x: 105, y: 40, r: 3, hp: 100, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], jammer: true });
-  ok(!S.act(st, 'player', { type: 'warp', fleet: g.id }).ok, 'enemy Star Base Warp Jammer blocks warp nearby');
+  st.starbases.push({ id: 's999', owner: 'ai1', x: 105, y: 40, r: 3, hp: 100, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], lv: 1, mods: [{ id: 'jammer', lv: 1 }, null, null], uq: null, gateCd: 0 });
+  ok(!S.act(st, 'player', { type: 'warp', fleet: g.id }).ok, 'enemy Star Base Jammer Array blocks warp nearby');
   // auto warp inside a losing battle
   const weak = S.newFleet(st, 'player', 60, 150, Array.from({ length: 6 }, () => S.mkShip(e, 'picket')));
   const big = S.newFleet(st, 'ai2', 62, 150, Array.from({ length: 6 }, () => S.mkShip(st.emp.ai2, 'hunter')));
@@ -239,6 +239,16 @@ const rng = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 21
   const cols = ['ai1', 'ai2', 'ai3'].map(k => a.planets.filter(p => p.owner === k && p.kind === 'colony').length);
   console.log('  AI colonies after 30 min: ' + cols.join(', ') + ' · HQ ' + ['ai1', 'ai2', 'ai3'].map(k => a.emp[k].bld.hq).join(', '));
   ok(Math.max(...cols) >= 1 && !over, 'AI founds colonies under the rules, never over the colony-ship limit');
+}
+// 12. the old Warp Jammer research was removed: saves that had it (researched, in progress, or on a Star Base) still load
+{
+  const st = S.newGame(41), e = st.emp.player; e.research.warp = true; e.research.jammer = true; st.emp.ai1.rq = { id: 'jammer', end: 999, len: 56 };
+  st.starbases.push({ id: 's777', owner: 'player', x: 60, y: 140, r: 3, hp: 2200, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], jammer: true });
+  let ld = null, err = null, clean = false; try { ld = S.load(S.save(st)); clean = !ld.emp.player.research.jammer && ld.emp.ai1.rq === null && !('jammer' in S.byId(ld, 's777')) && S.byId(ld, 's777').lv === 1; for (let i = 0; i < 40; i++) S.step(ld); } catch (x) { err = x.message; }
+  ok(!err && clean, 'old save with Warp Jammer research loads; the id is dropped' + (err ? ': ' + err : ''));
+  ok(!D.RESEARCH.jammer && !Object.values(D.RESEARCH).some(r => r.req === 'jammer'), 'Warp Jammer research gone, nothing requires it');
+  const en = S.newFleet(ld, 'ai1', 62, 140, [S.mkShip(ld.emp.ai1, 'hunter')]); ld.emp.ai1.research.warp = true;
+  ok(S.canWarp(ld, en), 'an old jammer flag on a Star Base no longer blocks warps (only the Jammer Array module does)');
 }
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 process.exit(fails ? 1 : 0);

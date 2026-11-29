@@ -1,7 +1,7 @@
 # Blackhole Throne: progress
 
 ## Status (2026-11-26, v0.1.0)
-Playable browser prototype, single player against 3 AI empires, pirates and 2 monsters. It is listed in the portal (`games.json` id `galaxy`) and cached by `sw.js` (cache `mg-v49-galaxy-020`).
+Playable browser prototype, single player against 3 AI empires, pirates and 2 monsters. It is listed in the portal (`games.json` id `galaxy`) and cached by `sw.js` (cache `mg-v50-galaxy-021`).
 
 ## Planet city view (2026-11-26, unpushed)
 - `surface.js` (`NTSurf`): RoK-style planet surface at the top of the Home sheet, plus a Colony sheet ("Open planet" on an owned colony's card). One small canvas, redrawn only when its signature changes (levels, queue, selection, countdown second, art arriving, size); it rides `U.refresh` so it pauses with the rAF loop when the tab is hidden.
@@ -11,6 +11,13 @@ Playable browser prototype, single player against 3 AI empires, pirates and 2 mo
 - Bake: `python3 games/galaxy/tools/bake-surface.py` (surfaces 810 px wide, buildings 320 px, layout copied) writes `art/surface/*.webp`. Commit only `art/surface/`.
 - HUD: compact chips (1.5k, +4) on one row with nowrap. Checked at 412 px and wider.
 - Test: `/workspace/tmp/galaxy/surface-shots.js` (412×915@2.75, 915×412, 1280×800): HUD one row, tap building, upgrade, scaffold, stages, colony; screenshots in `/workspace/minigames/shots/galaxy-surface-*.png`.
+
+## Warp Jammer research removed (2026-11-29, unpushed)
+- The Jammer Array Star Base module replaces it.
+- Removed from `D.RESEARCH`, the AI research order, `canWarp`, new Star Bases, and UI text.
+- No other research required it, so no prerequisites changed.
+- Old saves: `migrate()` drops `research.jammer`, any in-progress jammer research (not refunded) and the `jammer` flag on Star Bases. Covered by test-sim section 12.
+- Research sheet header no longer says "Lab level 0 speeds research": it now says build a Research Lab (unlocks at HQ 5), Lv 1 upgrade hint, or the actual % faster.
 
 ## Civil-ship gates + Star Base levels/modules (2026-11-29, unpushed)
 - Numbers are in DESIGN.md (Bases). Logic is in sim.js: `civilCheck`/`civilCount`/`civilLimit`, `sbCheck`/`sbLvCost`/`modCost`/`modEff`, `jamSlow`, `gateAt`, and acts `sbUpgrade`/`sbModule`/`sbModUp`/`sbDemolish`/`jump`. Old saves are migrated (bases get Lv 1 and empty slots; civil template designs are re-costed).

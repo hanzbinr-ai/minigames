@@ -146,7 +146,7 @@ function card() {
   } else if (o.id[0] === 's') {
     const e = owner(o.owner), core = S.stat(G, o.owner, 'sbcore');
     h = `<h3>🛰 Star Base <span style="color:${e.color}">${esc(e.name)}</span><button class="ib x" data-x>✕</button></h3>
-      <div class="muted">Lv ${S.sbLv(o)} · Hull ${Math.round(o.hp)}/${S.sbCore(G, o).hp} · armor ${Math.round(o.ar)}/${S.sbCore(G, o).armor}${o.jammer ? ' · Warp Jammer' : ''} · destroyed (not captured) if defeated</div>`;
+      <div class="muted">Lv ${S.sbLv(o)} · Hull ${Math.round(o.hp)}/${S.sbCore(G, o).hp} · armor ${Math.round(o.ar)}/${S.sbCore(G, o).armor} · destroyed (not captured) if defeated</div>`;
     if (o.owner === ME) h += sbPanel(G, o);
     if (o.owner === ME) h += `<div class="muted">Supplies: ${D.RES.map(r => ri(r) + fmt(o.store[r])).join(' ')} · garrison: ${counts(ME, o.garrison)}</div>
       <div class="row"><button class="b alt" data-a='${JSON.stringify({ type: 'deposit', base: o.id, amount: 200 })}'>Send 200 each to depot</button><button class="b alt" data-a='{"view":"sbtrain","base":"${o.id}"}'>Train ships here</button><button class="b alt" data-sheet="fleets">🚀 Launch</button></div>`;
@@ -210,7 +210,7 @@ const SHEETS = {
   },
   design() { return ['🛠 Ship designer', designer()]; },
   research() {
-    const G = st(), e = owner(ME); let h = `<div class="muted">One project at a time. Lab level ${e.bld.lab} speeds research.</div>`;
+    const G = st(), e = owner(ME); let h = `<div class="muted">One project at a time. ${e.bld.lab > 1 ? `Research Lab Lv ${e.bld.lab}: ${Math.round(100 * (1 - Math.pow(.92, e.bld.lab - 1)))}% faster.` : e.bld.lab ? 'Research Lab Lv 1: upgrade it to research faster.' : `Build a Research Lab (unlocks at HQ ${D.BUILD.lab.unlock}) to research faster.`}</div>`;
     for (const k in D.RESEARCH) {
       const r = D.RESEARCH[k], done = e.research[k], busy = e.rq && e.rq.id === k, locked = r.req && !e.research[r.req];
       h += `<div class="it"><div class="t">${done ? '✅' : locked ? '🔒' : '🔬'} ${r.name}<span class="sp"></span>${done ? '' : busy ? secs(e.rq.end - G.tick) : `<button class="b sm" ${e.rq || locked ? 'disabled' : ''} data-a='${JSON.stringify({ type: 'research', id: k })}'>Research · ${r.time}s</button>`}</div>
@@ -402,7 +402,7 @@ function refresh(force) {
 // ---------- tooltips: one table, data-tip="key[:arg]" anywhere ----------
 // desktop: hover; touch: tap an info target (non-button), or long-press (~400 ms) a button. Normal taps still act at once.
 const USES = { metal: 'every hull, most modules, all buildings and research', crystal: 'lasers, shields, sensors, HQ and most buildings, research',
-  gas: 'engines, railguns, torpedoes, artillery, HQ, Fusion Plant, Shipyard', energy: 'shields, reactors, fighters, Orbital Defense, warp/jammer research' };
+  gas: 'engines, railguns, torpedoes, artillery, HQ, Fusion Plant, Shipyard', energy: 'shields, reactors, fighters, Orbital Defense, Jammer Array, warp research' };
 const BTIP = {
   hq: e => `Each level: +4 fleet command, +1 colony slot every 2 levels, and raises the level cap of every other building.<br>Unlocks: ${Object.keys(D.BUILD).filter(b => D.BUILD[b].unlock).map(b => D.BUILD[b].name + ' at HQ ' + D.BUILD[b].unlock).join(', ')}.`,
   res: (e, b) => `Each level: +2 ${RNAME[D.BUILD[b].res]}/s (Lv 1 gives +4/s). Now +${S.bldOut(e.bld[b])}/s, next +${S.bldOut(e.bld[b] + 1)}/s.`,
@@ -415,11 +415,11 @@ const TIPS = {
     return `<b>${ri(r)} ${RNAME[r]}</b>: ${fmt(e.res[r])} (+${S.production(G, ME)[r]}/s)<br>From: ${D.BUILD[r].name} Lv ${e.bld[r]} (+${S.bldOut(e.bld[r])}/s)${cols ? `, ${cols} ${cols > 1 ? 'colonies' : 'colony'} (+${5 * cols}/s)` : ''}, mining fleets returning cargo, raids.<br>Used for: ${USES[r]}.`; },
   speed: () => 'Game speed. Tap to cycle 1× → 2× → 4× → 8×. Everything (timers, fleets, AI) runs faster.',
   nav: k => ({ home: 'Home planet: city view, buildings and the home shipyard.', fleets: 'Your fleets in space and the garrisons at each base. Launch ships from here.',
-    design: 'Ship designer: pick a hull and modules. Lasers beat armor, railguns beat shields, torpedoes skip shields.', research: 'Research: unlock bigger hulls, better weapons, more colonies, warp and jammers.',
+    design: 'Ship designer: pick a hull and modules. Lasers beat armor, railguns beat shields, torpedoes skip shields.', research: 'Research: unlock bigger hulls, better weapons, more colonies and warp.',
     reports: 'Battle reports, round by round.', menu: 'Game speed, save, new game and how to play.' })[k],
   stance: k => ({ aggressive: '<b>Aggressive</b>: when idle or moving, chases any enemy that enters sensor range.', defensive: "<b>Defensive</b>: holds its order and doesn't chase. It still fights when attacked.",
     passive: '<b>Passive</b>: avoids fights. Flees to the nearest base when an enemy targets it.' })[k],
-  warp: () => `<b>Warp Retreat</b>: instantly jump back to the nearest base. The fleet loses ${Math.round(D.CFG.warpLoss * 100)}% of its ships, is damaged (−25%) for ${D.CFG.warpDamaged}s, and the drive cools down for ${D.CFG.warpCooldown}s. Blocked near enemy jammers. Needs the Warp research.`,
+  warp: () => `<b>Warp Retreat</b>: instantly jump back to the nearest base. The fleet loses ${Math.round(D.CFG.warpLoss * 100)}% of its ships, is damaged (−25%) for ${D.CFG.warpDamaged}s, and the drive cools down for ${D.CFG.warpCooldown}s. Blocked near an enemy Star Base's Jammer Array. Needs the Warp research.`,
   civ: k => { const c = D.CIVIL[k], ck = S.civilCheck(st(), ME, k, 1); return `<b>${D.HULLS[k].name}</b>: unlocks at HQ ${c.unlock}, needs Shipyard Lv ${c.shipyard}. Max alive + queued: ${c.limit.slice().reverse().map(([hq, n]) => `${n} at HQ ${hq}+`).join(', ')}.${ck.why.length ? `<br><span class="req">${ck.why.map(esc).join(' · ')}</span>` : ''}`; },
   sblv: () => `Star Base level 1-${D.SB.maxLv}; max = HQ level ÷ ${D.SB.hqPerLv} (rounded up). Each level: +${Math.round(D.SB.hpPerLv * 100)}% hull and armor, more defense platforms. Module slots open at Lv ${D.SB.slots.join(', ')}; a module's level can't exceed the base level.`,
   mod: k => { const M = D.MODULES[k]; return `<b>${modIcon(k)} ${M.name}</b><br>${M.eff.map((v, i) => `Lv ${i + 1}: ${M.txt(v, i + 1)}`).join('<br>')}<br>One per base. Demolish refunds ${Math.round(D.SB.refund * 100)}%.`; },

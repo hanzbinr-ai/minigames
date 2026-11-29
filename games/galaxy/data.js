@@ -118,7 +118,6 @@ const RESEARCH = {
   colony2: { name: 'Colonial Admin II (+1 colony)', req: 'colony1', cost: { metal: 700, crystal: 600, gas: 200 }, time: 16 },
   logistics: { name: 'Fleet Logistics (+8 command, +supply range)', cost: { metal: 400, gas: 250, energy: 150 }, time: 12 },
   warp: { name: 'Warp Retreat', cost: { crystal: 400, gas: 300, energy: 300 }, time: 14 },
-  jammer: { name: 'Warp Jammer (Star Bases)', req: 'warp', cost: { crystal: 500, energy: 500 }, time: 14 },
 };
 const FACTIONS = [
   { id: 'player', name: 'You', color: '#4fc3f7', kind: 'player' },
@@ -131,7 +130,7 @@ const FACTIONS = [
 const CFG = {
   W: 200, H: 200, DT: 0.25, // seconds per tick
   supplyPlanet: 30, supplyBase: 35, supplyDebuff: .8, damagedDebuff: .75,
-  warpLoss: .2, warpThreshold: .3, warpCooldown: 60, warpDamaged: 60, jamRange: 25,
+  warpLoss: .2, warpThreshold: .3, warpCooldown: 60, warpDamaged: 60,
   repairRate: .05, contact: 2.5, maxFleets: 4, starbaseCap: 2, raidFrac: .15, sbDrop: .5,
 };
 return { TITLE, RES, PLANET, HULLS, MODS, SIZE_MULT, TEMPLATES, NPC, BUILD, BMAX, START_BLD, BREQ, CIVIL, SB, MODULES, RESEARCH, FACTIONS, CFG };

@@ -147,7 +147,7 @@ function canWarp(st, f) {
   const e = st.emp[f.owner];
   if (!e || !e.research.warp || f.warpCd > st.tick) return false;
   const p = pos(st, f);
-  return !st.starbases.some(s => s.owner !== f.owner && ((s.jammer && Math.hypot(s.x - p.x, s.y - p.y) <= C.jamRange) || (modLv(s, 'jammer') && Math.hypot(s.x - p.x, s.y - p.y) <= D.SB.jamRange)));
+  return !st.starbases.some(s => s.owner !== f.owner && modLv(s, 'jammer') && Math.hypot(s.x - p.x, s.y - p.y) <= D.SB.jamRange);
 }
 // default mining crew at a base: cheapest hulls first (corvettes, frigates...), within the fleet command cap; share 'half' = half the ships
 function minerPicks(st, owner, base, share) {
@@ -445,7 +445,7 @@ function arrive(st, f) {
     removeFleet(st, f); return;
   }
   if (o.t === 'starbase') {
-    const sb = { id: nid(st, 's'), owner: f.owner, x: o.x, y: o.y, r: 3, hp: 0, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], jammer: !!e.research.jammer, lv: 1, mods: [null, null, null], uq: null, gateCd: 0 };
+    const sb = { id: nid(st, 's'), owner: f.owner, x: o.x, y: o.y, r: 3, hp: 0, ar: 0, store: { metal: 0, crystal: 0, gas: 0, energy: 0 }, garrison: [], lv: 1, mods: [null, null, null], uq: null, gateCd: 0 };
     const core = stat(st, f.owner, 'sbcore'); sb.hp = core.hp; sb.ar = core.armor;
     st.starbases.push(sb);
     if (f.owner === 'player') log(st, 'player', 'Star Base online', sb.id);
@@ -571,7 +571,9 @@ function save(st) { return JSON.stringify(st); }
 function load(s) { const st = JSON.parse(s); if (!st || st.v !== 1) throw new Error('bad save'); return migrate(st); }
 // older saves: star bases get level/modules; civil template designs pick up current hull costs/times (ships already built are kept)
 function migrate(st) {
-  for (const b of st.starbases) { if (!b.lv) b.lv = 1; if (!b.mods) b.mods = [null, null, null]; if (b.uq === undefined) b.uq = null; if (!b.gateCd) b.gateCd = 0; }
+  // the old Warp Jammer research is gone: only the Jammer Array module jams now
+  for (const b of st.starbases) { delete b.jammer; if (!b.lv) b.lv = 1; if (!b.mods) b.mods = [null, null, null]; if (b.uq === undefined) b.uq = null; if (!b.gateCd) b.gateCd = 0; }
+  for (const id in st.emp) { const e = st.emp[id]; if (e.research) delete e.research.jammer; if (e.rq && !D.RESEARCH[e.rq.id]) e.rq = null; }
   for (const id in st.emp) for (const d of Object.values(st.emp[id].designs)) {
     const t = d.tpl && D.HULLS[d.hull] && D.HULLS[d.hull].civ && D.TEMPLATES.find(x => x.id === d.id); if (t) d.s = BT.compile(t, null, true).s;
   }

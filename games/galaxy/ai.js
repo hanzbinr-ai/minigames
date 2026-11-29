@@ -1,7 +1,7 @@
 // Blackhole Throne: AI empire brain (pure). Uses the same act() entry point as the player.
 (function (root, f) { const m = f(); if (typeof module === 'object' && module.exports) module.exports = m; else root.NTAI = m; })(typeof self !== 'undefined' ? self : this, function () {
 const BLD_ORDER = ['metal', 'crystal', 'hq', 'gas', 'energy', 'shipyard', 'defense', 'lab'];
-const RES_ORDER = ['cruiser', 'colony1', 'railgun2', 'laser2', 'warp', 'battleship', 'logistics', 'colony2', 'jammer', 'carrier'];
+const RES_ORDER = ['cruiser', 'colony1', 'railgun2', 'laser2', 'warp', 'battleship', 'logistics', 'colony2', 'carrier'];
 function think(st, e, X) {
   const id = e.id, home = X.byId(st, e.home);
   if (!home || home.owner !== id) return;

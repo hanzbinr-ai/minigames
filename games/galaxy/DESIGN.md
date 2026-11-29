@@ -30,7 +30,7 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
   - Other buildings: Shipyard 10 needs Lab 8, Lab 10 needs Fusion Plant 9, Orbital Defense 8 needs Shipyard 7.
   - Ships can still be built at Shipyard Lv 0 (base speed). Only the speed bonus needs the building.
 - Colony cap = 1 + floor((HQ−1)/2), +1 each from Colonial Admin I and II.
-- Star Base: up to 2. It works as a supply depot (send resources in, train ships there with depot supplies), repairs its garrison and launches fleets. With the Warp Jammer research it blocks enemy warps within 25 units.
+- Star Base: up to 2. It works as a supply depot (send resources in, train ships there with depot supplies), repairs its garrison and launches fleets. Its Jammer Array module (below) blocks enemy warps within 25 units. The old Warp Jammer research was removed.
 - Civil ships (`D.CIVIL`, enforced in the `build` act):
   - Colony Ship: unlocks at HQ 5, needs Shipyard 3. Limit (alive + queued) 1 / 2 / 3 at HQ 5 / 8 / 12. Costs M900 C600 G300, 20 s.
   - Construction Ship: unlocks at HQ 4, needs Shipyard 2. Limit 1 / 2 / 3 at HQ 4 / 7 / 11. Costs M600 C250 G250 E150, 12 s.
@@ -76,7 +76,7 @@ Galaxy strategy in the style of Rise of Kingdoms with a Stellaris-lite ship desi
 - Measured balance (`test-sim.js`, 40 runs each): mixed 32-cmd fleet vs 4 battleships → mixed wins 40/40. Torpedo-corvette swarm beats battleships, flak/PD screen beats the swarm, and battleships beat the flak screen.
 
 ## Research
-Cruiser → Battleship → Carrier hulls, Laser II, Railgun II, Colonial Admin I/II, Fleet Logistics, Warp Retreat → Warp Jammer.
+Cruiser → Battleship → Carrier hulls, Laser II, Railgun II, Colonial Admin I/II, Fleet Logistics, Warp Retreat.
 
 ## AI
 Every 6 s each AI upgrades HQ when it can (and saves for it when only the cost blocks it, building warships only if its home guard is thin), otherwise its lowest-level allowed building; researches down a fixed list, builds mixed ships, colonizes the nearest free planet and launches fleets to hunt weaker pirates. After about 4 minutes it also attacks weak colonies (and later Star Bases); otherwise it mines asteroids.
